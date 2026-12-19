@@ -255,7 +255,7 @@ What you see:
 
 Safety: agents follow your permission mode. In Plan mode only read-only scouts can be sent. `/undo` and Rewind also put back what agents changed. While a soldier works, its files are claimed: a write to them from anyone else is refused with a message naming the soldier.
 
-**Your own agent types.** Besides the built-in `cavalry`, `infantry` (can write) and `infantry-scout` (read-only), you can add types as Markdown files in `.hierieschat/agents/` (per project) or `~/.hierieschat/agents/` (yours). The model sees each type's description and picks one by name:
+**Your own agent types.** Besides the built-in `cavalry`, `infantry` (can write) and `infantry-scout` (read-only), you can add types as Markdown files in `.hierieschat/agents/` (per project) or `~/.hierieschat/agents/` (yours). Claude-style agent files in `.claude/agents/` and `~/.claude/agents/` are read too (turn off with `"agents": { "readClaudeDirs": false }`): their `tools:` names (Read, Write, Edit, Bash, Glob, Grep, …) are mapped to HieriesChat's, and an agent whose tools include Write or Edit gets write access. The model sees each type's description and picks one by name:
 
 ```markdown
 ---
@@ -269,6 +269,8 @@ model: nvidia:z-ai/glm-5.3-flash   # optional: run on this model
 You review code. Look for bugs, unhandled errors and missing tests, and report them with file paths and line numbers.
 ```
 
+Every custom type can also be called directly with a slash command: `/reviewer fix the login bug` delegates the task to that agent (it appears in the `/` list tagged *agent*).
+
 | Setting | What it does | Default |
 |---|---|---|
 | `"maxCavalry"` / `"maxInfantry"` | How many work at the same time; more wait in a queue | 2 / 3 |
@@ -276,6 +278,7 @@ You review code. Look for bugs, unhandled errors and missing tests, and report t
 | `"cavalryMaxSteps"` / `"subagentMaxSteps"` | Model requests one general / one soldier may make | 60 / 30 |
 | `"cavalryModel"` / `"infantryModel"` | Models for each rank (then `"auxModel"`, then your main model) | your main model |
 | `"agents": { "disabled": ["reviewer"] }` | Hide custom types | none |
+| `"agents": { "readClaudeDirs": false }` | Don't read `.claude/agents` folders | true |
 
 ## Attaching files
 

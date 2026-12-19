@@ -159,7 +159,7 @@ export async function startSession(session) {
 }
 
 /**
- * Expand a non-built-in slash command: /init, a custom command, or /<skill-name>.
+ * Expand a non-built-in slash command: /init, a custom command, /<skill-name>, or /<agent-name>.
  * Returns { text, kind } or null if it isn't one of those.
  */
 export function expandSlash(session, input) {
@@ -176,6 +176,18 @@ export function expandSlash(session, input) {
       text: `Use the "${skill.name}" skill for this task. Its instructions are below; follow them.\n\n${renderSkill(skill, args)}` +
         (args ? '' : '\n\n(No task was given with the skill. Ask the user what they want to do with it.)'),
       kind: 'skill',
+    };
+  }
+  const agent = session.agentTypes?.get(name);
+  if (agent && !agent.builtin) {
+    const call = agent.rank === 'cavalry'
+      ? `send_cavalry with type "${agent.name}"`
+      : `send_infantry with type "${agent.name}" and access "${agent.access ?? 'read'}"`;
+    return {
+      text: args
+        ? `Delegate this task to the "${agent.name}" agent: call ${call}, giving it everything it needs (the goal, the relevant paths, and what "done" means; a writing soldier must be given the files it owns).\n\nTask: ${args}`
+        : `The user invoked the "${agent.name}" agent without a task. Ask them what they want it to do, then delegate with ${call}.`,
+      kind: 'agent',
     };
   }
   return null;

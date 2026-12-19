@@ -606,3 +606,69 @@ test('login: targets', async () => {
   assert.equal(loginTarget('ollama', p), null, 'local providers need no login');
   assert.equal(loginTarget('nope', p), null);
 });
+
+test('Claude-style .claude/agents are loaded: tools mapped, write access inferred', async () => {
+  const { loadAgentTypes } = await import('../src/agents.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hchat-claude-agents-'));
+  const claudeDir = path.join(dir, '.claude', 'agents');
+  fs.mkdirSync(claudeDir, { recursive: true });
+  fs.writeFileSync(path.join(claudeDir, 'computer-vision-engineer.md'), [
+    '---',
+    'name: computer-vision-engineer',
+    'description: ' + 'A very long description. '.repeat(40),
+    'tools: Read, Write, Edit, Bash, Glob, Grep',
+    'model: sonnet',
+    '---',
+    'You are a computer vision engineer.',
+  ].join('\n'));
+  fs.writeFileSync(path.join(claudeDir, 'reader.md'), [
+    '---',
+    'name: reader',
+    'description: Reads files only.',
+    'tools: Read, Glob, Grep',
+    '---',
+    'You read and report.',
+  ].join('\n'));
+
+  const types = loadAgentTypes(dir, { agents: { readClaudeDirs: false } });
+  assert.ok(!types.has('computer-vision-engineer'), 'off with readClaudeDirs: false');
+
+  const on = loadAgentTypes(dir);
+  const cv = on.get('computer-vision-engineer');
+  assert.ok(cv, 'Claude-style agent loaded');
+  assert.equal(cv.rank, 'infantry');
+  assert.equal(cv.access, 'write', 'Write/Edit in tools means write access');
+  assert.deepEqual(cv.tools, ['read_file', 'write_file', 'edit_file', 'run_command', 'search'], 'Claude tool names mapped');
+  assert.ok(cv.description.length <= 301, 'description truncated');
+  assert.match(cv.prompt, /computer vision engineer/);
+  assert.equal(on.get('reader').access, 'read', 'no Write/Edit means read-only');
+});
+
+test('/<agent-name> expands to a delegation prompt; built-ins and unknown names do not', async () => {
+  const { expandSlash } = await import('../src/session.js');
+  const { loadAgentTypes } = await import('../src/agents.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hchat-slash-agent-'));
+  fs.mkdirSync(path.join(dir, '.hierieschat', 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.hierieschat', 'agents', 'reviewer.md'), [
+    '---',
+    'name: reviewer',
+    'rank: infantry',
+    'access: write',
+    'description: Reviews a change for bugs.',
+    '---',
+    'You review code.',
+  ].join('\n'));
+  const session = { cwd: dir, commands: new Map(), skills: new Map(), agentTypes: loadAgentTypes(dir, { agents: { readClaudeDirs: false } }) };
+
+  const r = expandSlash(session, '/reviewer fix the login bug');
+  assert.equal(r.kind, 'agent');
+  assert.match(r.text, /send_infantry with type "reviewer" and access "write"/);
+  assert.match(r.text, /Task: fix the login bug/);
+
+  const noTask = expandSlash(session, '/reviewer');
+  assert.equal(noTask.kind, 'agent');
+  assert.match(noTask.text, /without a task/);
+
+  assert.equal(expandSlash(session, '/cavalry do it'), null, 'built-in types are not slash commands');
+  assert.equal(expandSlash(session, '/nope do it'), null);
+});

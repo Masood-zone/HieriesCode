@@ -978,7 +978,7 @@ function terminalSetup() {
   line(c.grey('  Then restart HieriesChat. (Kitty, WezTerm, Ghostty and iTerm2 with CSI u already report Shift+Enter.)'));
 }
 
-/** Everything the "/" suggestion list can offer: built-ins, then custom commands and skills. */
+/** Everything the "/" suggestion list can offer: built-ins, then custom commands, skills and agent types. */
 function suggestionItems() {
   const items = [{ name: 'help', args: '', desc: 'all commands and shortcuts', kind: 'builtin' }];
   for (const [k, v] of HELP) {
@@ -989,6 +989,7 @@ function suggestionItems() {
   const seen = new Set(items.map((i) => i.name));
   for (const x of session.commands?.values() ?? []) if (!seen.has(x.name)) { items.push({ name: x.name, args: '', desc: x.description, kind: 'command' }); seen.add(x.name); }
   for (const x of session.skills?.values() ?? []) if (!seen.has(x.name)) { items.push({ name: x.name, args: '<task>', desc: x.description, kind: 'skill' }); seen.add(x.name); }
+  for (const x of session.agentTypes?.values() ?? []) if (!x.builtin && !seen.has(x.name)) { items.push({ name: x.name, args: '<task>', desc: x.description, kind: 'agent' }); seen.add(x.name); }
   return items;
 }
 
