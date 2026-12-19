@@ -77,7 +77,7 @@ export async function verifyKey(provider, key) {
   if (provider.type === 'nvidia' && provider.defaultModel) {
     await axios.post(base(provider) + '/chat/completions',
       { model: provider.defaultModel, messages: [{ role: 'user', content: 'hi' }], max_tokens: 1, stream: false },
-      { headers, timeout: 30000 });
+      { headers, timeout: 60000 });
   } else if (provider.type === 'openrouter') {
     await axios.get(base(provider) + '/key', { headers, timeout: 10000 });
   } else {
