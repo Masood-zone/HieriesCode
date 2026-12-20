@@ -732,3 +732,39 @@ test('parseComponentSpec detects the kind from an npx line or a bare list', asyn
   assert.deepEqual(parseComponentSpec('development/senior-backend'), { kind: 'skill', specs: ['development/senior-backend'] });
   assert.throws(() => parseComponentSpec('--command ../escape'), /not a valid component path/);
 });
+
+test('ask_user: validates, answers via ctx.askQuestions / ctx.request, cancels, and never hangs non-interactively', async () => {
+  const { questionRequest, enabledToolSchemas } = await import('../src/tools.js');
+  const { decide } = await import('../src/permissions.js');
+  const qs = [{ question: 'Pick?', header: 'ThisHeaderIsWayTooLong', multiSelect: false, options: [{ label: 'A' }, { label: 'B', description: 'bee' }] },
+    { question: 'Many?', header: 'M', multiSelect: true, options: [{ label: 'X' }, { label: 'Y' }] }];
+  assert.ok(enabledToolSchemas({ deny: new Set() }).some((t) => t.function.name === 'ask_user'));
+  assert.equal(decide('plan', 'ask_user'), 'allow');
+  assert.equal(decide('manual', 'ask_user'), 'allow');
+  const r = questionRequest(qs);
+  assert.equal(r.type, 'question_request');
+  assert.match(r.id, /^ask_/);
+
+  let seen;
+  const hook = { ...ctx(), askQuestions: async (q) => { seen = q; return { answers: [{ selected: [], other: 'mine' }, { selected: ['X', 'Y'], other: null }] }; } };
+  const ok = await runTool('ask_user', { questions: qs }, hook);
+  assert.equal(seen[0].header.length, 12);
+  assert.equal(ok.result, 'The user answered:\n"Pick?" = "mine"\n"Many?" = "X, Y"');
+
+  const viaRequest = { ...ctx(), request: async (req) => { assert.equal(req.type, 'question_request'); return { answers: [{ selected: ['B'], other: null }, { selected: ['Y'], other: null }] }; } };
+  assert.match((await runTool('ask_user', { questions: qs }, viaRequest)).result, /"Pick\?" = "B"/);
+
+  const cancelled = await runTool('ask_user', { questions: qs }, { ...ctx(), askQuestions: async () => ({ cancelled: true }) });
+  assert.match(cancelled.result, /dismissed/);
+  assert.ok(!cancelled.isError);
+
+  const none = await runTool('ask_user', { questions: qs }, ctx());
+  assert.match(none.result, /cannot ask/i);
+
+  const bad = await runTool('ask_user', { questions: [{ question: 'q', header: 'h', multiSelect: false, options: [{ label: 'only' }] }] }, hook);
+  assert.equal(bad.isError, true);
+  assert.equal((await runTool('ask_user', { questions: [] }, hook)).isError, true);
+  const many = Array.from({ length: 6 }, () => qs[0]);
+  await runTool('ask_user', { questions: many }, hook);
+  assert.equal(seen.length, 4);
+});

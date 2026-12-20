@@ -47,9 +47,9 @@ You cannot change files or run commands. Your final reply is your report: it is 
 
 /** Tools no Infantry soldier has, and the extra ones a read-only scout lacks. */
 const SEND_TOOLS = ['send_cavalry', 'send_infantry', 'task'];
-const INFANTRY_DENY = [...SEND_TOOLS, 'exit_plan_mode', 'todo_write'];
+const INFANTRY_DENY = [...SEND_TOOLS, 'exit_plan_mode', 'todo_write', 'ask_user'];
 const SCOUT_DENY = [...INFANTRY_DENY, 'write_file', 'append_file', 'edit_file', 'move_file', 'run_command', 'use_skill'];
-const CAVALRY_DENY = ['send_cavalry', 'task', 'exit_plan_mode'];
+const CAVALRY_DENY = ['send_cavalry', 'task', 'exit_plan_mode', 'ask_user'];
 
 export const BUILTIN_TYPES = {
   cavalry: { name: 'cavalry', rank: 'cavalry', builtin: true, description: 'A general that leads a multi-part objective: plans it, sends Infantry, checks their work and reports back.', prompt: CAVALRY_PROMPT },

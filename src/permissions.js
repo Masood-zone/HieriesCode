@@ -37,7 +37,7 @@ export const nextMode = (mode) => CYCLE[(CYCLE.indexOf(mode) + 1) % CYCLE.length
 /** Tools that read only (they never asked before modes existed). */
 export const READ_TOOLS = new Set(['read_file', 'list_dir', 'search', 'web_search']);
 /** Tools with no effect outside the conversation: never ask, in any mode. */
-const FREE_TOOLS = new Set(['todo_write', 'use_skill', 'exit_plan_mode', 'task', 'send_cavalry', 'send_infantry']);
+const FREE_TOOLS = new Set(['todo_write', 'use_skill', 'ask_user', 'exit_plan_mode', 'task', 'send_cavalry', 'send_infantry']);
 export const WRITE_TOOLS = new Set(['write_file', 'append_file', 'edit_file', 'move_file']);
 
 /**

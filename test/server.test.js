@@ -742,3 +742,42 @@ test('uploads: a message carries their content; deleting the session deletes the
   assert.equal((await api(`/api/sessions/${s.id}`, { method: 'DELETE' })).status, 200);
   assert.ok(!dirs().includes(xls.id) && !dirs().includes(pdf.id) && !dirs().includes(png.id));
 });
+
+const QS = [
+  { question: 'Which library?', header: 'Library', multiSelect: false, options: [{ label: 'A', description: 'first' }, { label: 'B' }] },
+  { question: 'Which extras?', header: 'Extras', multiSelect: true, options: [{ label: 'X' }, { label: 'Y' }] },
+];
+
+test('ask_user: question_request is answered over /answer with { answers }', async () => {
+  script = [call('q1', 'ask_user', { questions: QS }), { content: 'thanks' }];
+  const s = await newSession();
+  const stream = collect(s.id, (e) => e.type === 'question_request');
+  await api(`/api/sessions/${s.id}/prompt`, { method: 'POST', body: { text: 'go' } });
+  const req = (await stream).at(-1);
+  assert.equal(req.questions.length, 2);
+  const url = `/api/sessions/${s.id}/answer`;
+  assert.equal((await api(url, { method: 'POST', body: { id: req.id, answers: [{ selected: ['A'], other: null }] } })).status, 400);
+  assert.equal((await api(url, { method: 'POST', body: { id: req.id, answers: [{ selected: ['Z'], other: null }, { selected: [], other: 'hi' }] } })).status, 400);
+  // a reconnecting page gets the pending request back
+  const replay = await collect(s.id, (e) => e.type === 'question_request');
+  assert.ok(replay.some((e) => e.id === req.id));
+  const rest = collect(s.id, (e) => e.type === 'turn_end');
+  const ok = await api(url, { method: 'POST', body: { id: req.id, answers: [{ selected: ['A'], other: null }, { selected: ['X'], other: 'custom' }] } });
+  assert.equal(ok.status, 200);
+  const events = await rest;
+  const result = events.find((e) => e.type === 'tool_result');
+  assert.match(result.content ?? JSON.stringify(result), /The user answered/);
+  assert.match(JSON.stringify(result), /Which extras\?\\" = \\"X, custom/);
+  assert.ok(events.some((e) => e.type === 'request_closed' && e.id === req.id));
+});
+
+test('ask_user: { cancelled: true } dismisses the questions', async () => {
+  script = [call('q2', 'ask_user', { questions: QS }), { content: 'ok' }];
+  const s = await newSession();
+  const stream = collect(s.id, (e) => e.type === 'question_request');
+  await api(`/api/sessions/${s.id}/prompt`, { method: 'POST', body: { text: 'go' } });
+  const req = (await stream).at(-1);
+  const rest = collect(s.id, (e) => e.type === 'turn_end');
+  assert.equal((await api(`/api/sessions/${s.id}/answer`, { method: 'POST', body: { id: req.id, cancelled: true } })).status, 200);
+  assert.match(JSON.stringify(await rest), /dismissed/);
+});

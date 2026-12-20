@@ -188,15 +188,16 @@ export async function startServer(opts = {}) {
   /** Ask the page and wait for /answer. Stopping the turn answers "no". */
   function requester(entry, signal) {
     return (request) => new Promise((resolve) => {
-      if (signal.aborted) { resolve({ choice: 'no' }); return; }
+      const closed = () => (request.type === 'question_request' ? { cancelled: true } : { choice: 'no' });
+      if (signal.aborted) { resolve(closed()); return; }
       const done = (answer) => {
         if (!entry.pending.has(request.id)) return;
         entry.pending.delete(request.id);
         signal.removeEventListener('abort', onAbort);
-        emitTo(entry, { type: 'request_closed', id: request.id, choice: answer.choice });
+        emitTo(entry, { type: 'request_closed', id: request.id, choice: answer.choice, ...(answer.cancelled ? { cancelled: true } : {}) });
         resolve(answer);
       };
-      const onAbort = () => done({ choice: 'no' });
+      const onAbort = () => done(closed());
       signal.addEventListener('abort', onAbort, { once: true });
       entry.pending.set(request.id, { request, done });
       emitTo(entry, request);
@@ -529,6 +530,22 @@ export async function startServer(opts = {}) {
       if (action === 'answer' && m === 'POST') {
         const p = entry.pending.get(String(body?.id ?? ''));
         if (!p) throw new HttpError(404, 'That question was already answered or has expired.');
+        if (p.request.type === 'question_request') {
+          if (body?.cancelled === true) { p.done({ cancelled: true }); return send(res, 200, { ok: true }); }
+          const qs = p.request.questions;
+          if (!Array.isArray(body?.answers) || body.answers.length !== qs.length) throw new HttpError(400, `Send "answers" with one entry per question (${qs.length}), or { cancelled: true }.`);
+          const answers = body.answers.map((a, i) => {
+            const labels = new Set(qs[i].options.map((o) => o.label));
+            const selected = (Array.isArray(a?.selected) ? a.selected : []).map(String);
+            const other = typeof a?.other === 'string' && a.other.trim() ? a.other.trim().slice(0, 4000) : null;
+            if (selected.some((x) => !labels.has(x))) throw new HttpError(400, `Unknown option in answer ${i + 1}.`);
+            if (!qs[i].multiSelect && selected.length + (other ? 1 : 0) > 1) throw new HttpError(400, `Question ${i + 1} takes one answer.`);
+            if (!selected.length && !other) throw new HttpError(400, `Question ${i + 1} has no answer.`);
+            return { selected, other };
+          });
+          p.done({ answers });
+          return send(res, 200, { ok: true });
+        }
         const choice = String(body?.choice ?? '');
         if (!p.request.options.some((o) => o.id === choice)) throw new HttpError(400, `Unknown choice "${choice}".`);
         p.done({ choice, feedback: String(body?.feedback ?? '').slice(0, 4000) });
