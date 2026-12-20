@@ -424,7 +424,8 @@ export async function startServer(opts = {}) {
       const s = e.session;
       s.commands = loadCustomCommands(s.cwd, s.settings);
       s.settings = { ...s.settings, hooks: settings(s.cwd).hooks };
-      s.mcp = loadMcpConfigs(s.cwd);
+      s.settings = { ...s.settings, mcp: settings(s.cwd).mcp };
+      s.mcp = loadMcpConfigs(s.cwd, s.settings);
       if (!e.running) stopMcp(s); // reconnect with the new list on next use
     }
   }
@@ -842,8 +843,9 @@ export async function startServer(opts = {}) {
       const id = url.searchParams.get('session');
       const s = id ? entryFor(id).session : null;
       const dir = s?.cwd ?? cwd;
-      if (parts.length === 1 && m === 'GET') return send(res, 200, { servers: manage.listMcp(dir, s), files: { user: shortPath(path.join(HOME, 'mcp.json')), project: shortPath(path.join(dir, '.mcp.json')) } });
+      if (parts.length === 1 && m === 'GET') return send(res, 200, { servers: manage.listMcp(dir, s, s?.settings ?? settings(dir)), files: { user: shortPath(path.join(HOME, 'mcp.json')), project: shortPath(path.join(dir, '.mcp.json')) } });
       if (parts.length === 1 && m === 'POST') { const r = manage.saveMcp(dir, body ?? {}, { create: true }); refreshManaged(); return send(res, 201, { server: { name: r.name, scope: r.scope } }); }
+      if (parts.length === 3 && parts[2] === 'enabled' && m === 'PUT') { manage.setBundledMcp(dir, decodeURIComponent(parts[1]), body?.enabled !== false); refreshManaged(); return send(res, 200, { ok: true }); }
       if (parts.length === 2 && m === 'PUT') { const r = manage.saveMcp(dir, { ...(body ?? {}), name: decodeURIComponent(parts[1]) }, { create: false }); refreshManaged(); return send(res, 200, { server: { name: r.name, scope: r.scope } }); }
       if (parts.length === 2 && m === 'DELETE') { manage.deleteMcp(dir, url.searchParams.get('scope'), decodeURIComponent(parts[1])); refreshManaged(); return send(res, 200, { ok: true }); }
     }

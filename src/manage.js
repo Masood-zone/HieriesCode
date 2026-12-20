@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HOME, USER_SETTINGS, projectDir } from './config.js';
+import { bundledMcpConfigs } from './mcp.js';
 import { loadCustomCommands, parseFrontmatter } from './commands.js';
 import { HOOK_EVENTS } from './hooks.js';
 
@@ -97,7 +98,7 @@ const mcpFile = (scope, cwd) => (scope === 'project' ? path.join(cwd, '.mcp.json
 const maskEnv = (env) => Object.fromEntries(Object.entries(env ?? {}).map(([k, v]) => [k, MASK + String(v).slice(-4)]));
 
 /** Every server in both files (a project server hides a user server of the same name). */
-export function listMcp(cwd, session) {
+export function listMcp(cwd, session, settings = {}) {
   const live = session?._mcp; // Map name → McpServer, once connected
   const out = [];
   const project = new Set(Object.keys(readJson(mcpFile('project', cwd))?.mcpServers ?? {}));
@@ -115,7 +116,29 @@ export function listMcp(cwd, session) {
       });
     }
   }
+  // The servers that ship with HieriesChat (read-only; a server of the same name above replaces one, and it can be switched off).
+  const mine = new Set(out.map((r) => r.name));
+  const off = new Set(Array.isArray(settings.mcp?.disabled) ? settings.mcp.disabled : []);
+  for (const [name, cfg] of bundledMcpConfigs(cwd)) {
+    const running = live?.get(name);
+    out.push({
+      name, scope: 'bundled', file: path.join('<install>', 'mcp.json'), command: cfg.command, args: cfg.args, env: {}, cwd: null,
+      overridden: mine.has(name), disabled: off.has(name),
+      status: running ? { state: running.state, error: running.error, tools: running.tools.length } : null,
+    });
+  }
   return out;
+}
+
+/** Turn a bundled server on or off for you (saved in your settings file). */
+export function setBundledMcp(cwd, name, enabled) {
+  if (!bundledMcpConfigs(cwd).has(name)) throw new ManageError(404, `No bundled server named "${name}".`);
+  const file = USER_SETTINGS;
+  const json = readJson(file) ?? {};
+  const mcp = isObj(json.mcp) ? json.mcp : {};
+  const off = new Set(Array.isArray(mcp.disabled) ? mcp.disabled : []);
+  if (enabled) off.delete(name); else off.add(name);
+  writeJson(file, { ...json, mcp: { ...mcp, disabled: [...off] } });
 }
 
 function cleanMcp(cfg, previous = {}) {

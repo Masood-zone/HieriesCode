@@ -61,8 +61,8 @@ export interface UserSettings { model: string | null; fallbackModel: string | nu
 export interface CommandRow { name: string; description: string; scope: string; editable: boolean; file: string }
 export interface CommandDetail { name: string; description: string; body: string; scope: string; editable: boolean; file: string }
 export interface McpRow {
-  name: string; scope: 'user' | 'project'; file: string; command: string; args: string[]; env: Record<string, string>; cwd: string | null;
-  overridden: boolean; status: { state: 'connecting' | 'ready' | 'failed'; error: string | null; tools: number } | null;
+  name: string; scope: 'user' | 'project' | 'bundled'; file: string; command: string; args: string[]; env: Record<string, string>; cwd: string | null;
+  overridden: boolean; disabled?: boolean; status: { state: 'connecting' | 'ready' | 'failed'; error: string | null; tools: number } | null;
 }
 export interface HookRow { id: string; event: string; matcher: string; command: string; timeout: number | null; scope: string; file: string; known: boolean; editable: boolean; deletable: boolean }
 export type ManageScope = 'user' | 'project';
@@ -247,6 +247,7 @@ export const api = {
   mcpServers: (sid?: string) => call<{ servers: McpRow[]; files: Record<ManageScope, string> }>('GET', `/api/mcp${q(sid)}`),
   createMcp: (m: { name: string; scope: ManageScope; command: string; args: string[]; env: Record<string, string> }, sid?: string) => call<{ server: { name: string } }>('POST', `/api/mcp${q(sid)}`, m),
   updateMcp: (name: string, m: { scope: ManageScope; command: string; args: string[]; env: Record<string, string> }, sid?: string) => call<{ server: { name: string } }>('PUT', `/api/mcp/${enc(name)}${q(sid)}`, m),
+  setBundledMcp: (name: string, enabled: boolean, sid?: string) => call<{ ok: true }>('PUT', `/api/mcp/${enc(name)}/enabled${q(sid)}`, { enabled }),
   deleteMcp: (name: string, scope: ManageScope, sid?: string) => call<{ ok: true }>('DELETE', `/api/mcp/${enc(name)}${q(sid, `scope=${scope}`)}`),
   hooks: (sid?: string) => call<{ hooks: HookRow[]; events: string[]; files: Record<ManageScope, string> }>('GET', `/api/hooks${q(sid)}`),
   createHook: (h: { event: string; matcher: string; command: string; timeout: number | null; scope: ManageScope }, sid?: string) => call<{ hook: { id: string } }>('POST', `/api/hooks${q(sid)}`, h),

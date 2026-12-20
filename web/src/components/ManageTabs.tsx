@@ -196,14 +196,14 @@ export function McpTab({ sessionId }: { sessionId: string | null }) {
     <section>
       <Header title="MCP servers" newLabel="Add server" onNew={() => setEditing('new')}>
         MCP servers give HieriesCode extra tools (a database, a browser, an issue tracker). Each runs as a program on this computer and starts the first time a conversation needs it.
-        Changes apply to the next message.
+        Changes apply to the next message. The built-in filesystem server lets it read and write the project folder; turn it off if you don’t want it.
       </Header>
       {err && <p role="alert" className="mb-3 text-[13px] text-danger">{err}</p>}
       {data && editing && <McpEditor key={editing === 'new' ? 'new' : `${editing.scope}:${editing.name}`} row={editing === 'new' ? null : editing} files={data.files} sid={sid} onDone={() => { setEditing(null); load(); }} />}
       {!data ? (!err && <p className="text-muted">Loading…</p>) : data.servers.length === 0 ? <Empty>No MCP servers yet. Add one, for example <span className="font-mono">npx -y @modelcontextprotocol/server-filesystem .</span></Empty> : (
         <ul className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
           {data.servers.map((s) => (
-            <li key={`${s.scope}:${s.name}`} className={`flex flex-wrap items-start gap-3 px-5 py-3.5 ${s.overridden ? 'opacity-60' : ''}`}>
+            <li key={`${s.scope}:${s.name}`} className={`flex flex-wrap items-start gap-3 px-5 py-3.5 ${s.overridden || s.disabled ? 'opacity-60' : ''}`}>
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-2 font-mono text-[14px] font-medium">{s.name}
                   {s.status && (
@@ -215,8 +215,11 @@ export function McpTab({ sessionId }: { sessionId: string | null }) {
                 <p className="truncate font-mono text-[12px] text-muted">{s.command} {joinArgs(s.args)}</p>
                 {Object.keys(s.env).length > 0 && <p className="font-mono text-[12px] text-faint">env: {Object.keys(s.env).join(', ')}</p>}
               </div>
-              <RowActions what={s.name} detail={`It is removed from ${s.file}.`} canDelete onEdit={() => setEditing(s)} onDelete={async () => { await api.deleteMcp(s.name, s.scope, sid); load(); }} />
-              <span className="shrink-0 text-[12px] text-faint" title={s.file}>{scopeLabel(s.scope)}</span>
+              {s.scope === 'bundled'
+                ? <button type="button" role="switch" aria-checked={!s.disabled} aria-label={`${s.name} server`} onClick={() => { api.setBundledMcp(s.name, !!s.disabled, sid).then(load).catch((e) => setErr(errText(e))); }}
+                    className={`rounded-control border border-border px-3 py-1 text-[13px] font-medium ${s.disabled ? 'bg-sidebar text-muted' : 'bg-success-tint text-success'}`}>{s.disabled ? 'Off' : 'On'}</button>
+                : <RowActions what={s.name} detail={`It is removed from ${s.file}.`} canDelete onEdit={() => setEditing(s)} onDelete={async () => { await api.deleteMcp(s.name, s.scope as ManageScope, sid); load(); }} />}
+              <span className="shrink-0 text-[12px] text-faint" title={s.scope === 'bundled' ? 'Ships with HieriesCode. Make a server with the same name to change it.' : s.file}>{scopeLabel(s.scope)}</span>
             </li>
           ))}
         </ul>
@@ -230,7 +233,7 @@ function McpEditor({ row, files, sid, onDone }: { row: McpRow | null; files: Rec
   const [command, setCommand] = useState(row?.command ?? '');
   const [args, setArgs] = useState(row ? joinArgs(row.args) : '');
   const [env, setEnv] = useState(row ? envToText(row.env) : '');
-  const [scope, setScope] = useState<ManageScope>(row?.scope ?? 'user');
+  const [scope, setScope] = useState<ManageScope>(row && row.scope !== 'bundled' ? row.scope : 'user');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const save = async () => {

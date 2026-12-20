@@ -914,3 +914,32 @@ test('commands, MCP servers and hooks: create, list, edit and delete from the Se
   assert.equal((await json('/api/hooks')).body.hooks.length, 0);
   assert.equal((await json('/api/hooks/claude%3AStop%3A0', { method: 'DELETE' })).status, 400);
 });
+
+test('the bundled filesystem MCP server is listed, runs in the project, and can be switched off', async () => {
+  // A server that reads settings from disk, like the real one (the shared server has a fixed settings object).
+  const own = await startServer({ cwd: project });
+  const ownJson = async (p, { method = 'GET', body } = {}) => {
+    const r = await fetch(`http://127.0.0.1:${own.port}${p}`, { method, headers: { [TOKEN_HEADER]: own.token, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, body: await r.json() };
+  };
+  const saved = process.env.HIERIES_BUNDLED_MCP;
+  delete process.env.HIERIES_BUNDLED_MCP; // test/setup.js turns it off for the other tests
+  try {
+    let list = (await ownJson('/api/mcp')).body.servers;
+    const fsrv = list.find((x) => x.name === 'filesystem');
+    assert.deepEqual([fsrv.scope, fsrv.disabled], ['bundled', false]);
+    const { loadMcpConfigs } = await import('../src/mcp.js');
+    assert.equal(loadMcpConfigs(project, {}).get('filesystem').cwd, project, 'its "." folder is the project');
+    assert.equal(loadMcpConfigs(project).has('filesystem'), false, 'only with settings are bundled servers included');
+    assert.equal((await ownJson('/api/mcp/filesystem/enabled', { method: 'PUT', body: { enabled: false } })).status, 200);
+    assert.equal((await ownJson('/api/mcp')).body.servers.find((x) => x.name === 'filesystem').disabled, true);
+    assert.equal(loadMcpConfigs(project, { mcp: { disabled: ['filesystem'] } }).has('filesystem'), false);
+    assert.equal((await ownJson('/api/mcp/nope/enabled', { method: 'PUT', body: { enabled: false } })).status, 404);
+    // A server of the same name in the project replaces it.
+    await ownJson('/api/mcp', { method: 'POST', body: { name: 'filesystem', scope: 'project', command: 'node', args: [] } });
+    assert.equal((await ownJson('/api/mcp')).body.servers.find((x) => x.scope === 'bundled').overridden, true);
+    assert.equal(loadMcpConfigs(project, {}).get('filesystem').command, 'node');
+    await ownJson('/api/mcp/filesystem?scope=project', { method: 'DELETE' });
+    await ownJson('/api/mcp/filesystem/enabled', { method: 'PUT', body: { enabled: true } });
+  } finally { await own.close(); if (saved !== undefined) process.env.HIERIES_BUNDLED_MCP = saved; }
+});
