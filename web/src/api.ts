@@ -93,7 +93,13 @@ export interface PermissionRequest {
   agent?: { id: string; rank: AgentRank; description: string };
 }
 export interface PlanRequest { type: 'plan_request'; id: string; planMarkdown: string; file: string | null; options: Option[] }
-export type ApprovalRequest = PermissionRequest | PlanRequest;
+export interface QuestionOption { label: string; description?: string }
+export interface Question { question: string; header: string; multiSelect: boolean; options: QuestionOption[] }
+/** The agent's ask_user tool: 1-4 questions, each with options (an "Other" free-text answer is always added by the UI). */
+export interface QuestionRequest { type: 'question_request'; id: string; questions: Question[] }
+export interface QuestionAnswer { selected: string[]; other: string | null }
+export type QuestionReply = { answers: QuestionAnswer[] } | { cancelled: true };
+export type ApprovalRequest = PermissionRequest | PlanRequest | QuestionRequest;
 
 export interface Todo { content: string; status: 'pending' | 'in_progress' | 'completed' }
 
@@ -144,6 +150,7 @@ export type AgentEvent = { seq: number; at: number; agent?: AgentTag } & (
   | ({ type: 'rate' } & RateState)
   | PermissionRequest
   | PlanRequest
+  | QuestionRequest
 );
 
 export interface ProviderInfo {
@@ -232,6 +239,9 @@ export const api = {
   prompt: (id: string, text: string, attachments: Attachments = {}) => call<{ ok: true }>('POST', `/api/sessions/${enc(id)}/prompt`, { text, ...attachments }),
   answer: (id: string, requestId: string, choice: string, feedback = '') =>
     call<{ ok: true }>('POST', `/api/sessions/${enc(id)}/answer`, { id: requestId, choice, feedback }),
+  /** Answer an ask_user request. The body shape lives only here, so it is easy to adjust to the server. */
+  answerQuestion: (id: string, requestId: string, reply: QuestionReply) =>
+    call<{ ok: true }>('POST', `/api/sessions/${enc(id)}/answer`, { id: requestId, ...reply }),
   interrupt: (id: string, force = false) => call<{ ok: true; stopped: boolean }>('POST', `/api/sessions/${enc(id)}/interrupt`, { force }),
   setMode: (id: string, mode: Mode) => call<SessionInfo>('POST', `/api/sessions/${enc(id)}/mode`, { mode }),
   setModel: (id: string, model: string) => call<SessionInfo>('POST', `/api/sessions/${enc(id)}/model`, { model }),
