@@ -57,6 +57,15 @@ export interface Usage {
 }
 export interface RewindTurn { id: number; label: string; at: number; files: string[]; moves: string[]; added: number; removed: number; conflicts: string[] }
 export interface UserSettings { model: string | null; fallbackModel: string | null; mode: Mode; autoThinking: boolean; thinking: boolean; autoCompact: boolean; file: string }
+/** Commands, MCP servers and hooks managed in Settings. Only "user" and "project" ones can be changed. */
+export interface CommandRow { name: string; description: string; scope: string; editable: boolean; file: string }
+export interface CommandDetail { name: string; description: string; body: string; scope: string; editable: boolean; file: string }
+export interface McpRow {
+  name: string; scope: 'user' | 'project' | 'bundled'; file: string; command: string; args: string[]; env: Record<string, string>; cwd: string | null;
+  overridden: boolean; disabled?: boolean; status: { state: 'connecting' | 'ready' | 'failed'; error: string | null; tools: number } | null;
+}
+export interface HookRow { id: string; event: string; matcher: string; command: string; timeout: number | null; scope: string; file: string; known: boolean; editable: boolean; deletable: boolean }
+export type ManageScope = 'user' | 'project';
 export interface SkillInfo { name: string; description: string; scope: string; editable: boolean; dir: string; file: string }
 /** One skill's full SKILL.md: the frontmatter fields plus the markdown body. */
 export interface SkillDetail { name: string; description: string; body: string; scope: string; editable: boolean; file: string }
@@ -208,6 +217,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 const enc = encodeURIComponent;
+/** Query string for a call scoped to a session's folder (project-level commands, servers, hooks). */
+const q = (sid?: string, extra?: string) => { const p = [extra, sid ? `session=${enc(sid)}` : ''].filter(Boolean).join('&'); return p ? `?${p}` : ''; };
 
 export const api = {
   health: () => call<{ ok: boolean; cwd: string }>('GET', '/api/health'),
@@ -228,6 +239,20 @@ export const api = {
   btwStop: (id: string) => call<{ ok: true }>('POST', `/api/sessions/${enc(id)}/btw/stop`, {}),
   settings: () => call<UserSettings>('GET', '/api/settings'),
   saveSettings: (patch: Partial<Omit<UserSettings, 'file'>>) => call<UserSettings>('PUT', '/api/settings', patch),
+  customCommands: (sid?: string) => call<{ commands: CommandRow[] }>('GET', `/api/custom-commands${q(sid)}`),
+  customCommand: (name: string, sid?: string) => call<{ command: CommandDetail }>('GET', `/api/commands/${enc(name)}${q(sid)}`),
+  createCommand: (c: { name: string; description: string; body: string; scope: ManageScope }, sid?: string) => call<{ command: { name: string } }>('POST', `/api/commands${q(sid)}`, c),
+  updateCommand: (name: string, c: { description: string; body: string }, sid?: string) => call<{ ok: true }>('PUT', `/api/commands/${enc(name)}${q(sid)}`, c),
+  deleteCommand: (name: string, sid?: string) => call<{ ok: true }>('DELETE', `/api/commands/${enc(name)}${q(sid)}`),
+  mcpServers: (sid?: string) => call<{ servers: McpRow[]; files: Record<ManageScope, string> }>('GET', `/api/mcp${q(sid)}`),
+  createMcp: (m: { name: string; scope: ManageScope; command: string; args: string[]; env: Record<string, string> }, sid?: string) => call<{ server: { name: string } }>('POST', `/api/mcp${q(sid)}`, m),
+  updateMcp: (name: string, m: { scope: ManageScope; command: string; args: string[]; env: Record<string, string> }, sid?: string) => call<{ server: { name: string } }>('PUT', `/api/mcp/${enc(name)}${q(sid)}`, m),
+  setBundledMcp: (name: string, enabled: boolean, sid?: string) => call<{ ok: true }>('PUT', `/api/mcp/${enc(name)}/enabled${q(sid)}`, { enabled }),
+  deleteMcp: (name: string, scope: ManageScope, sid?: string) => call<{ ok: true }>('DELETE', `/api/mcp/${enc(name)}${q(sid, `scope=${scope}`)}`),
+  hooks: (sid?: string) => call<{ hooks: HookRow[]; events: string[]; files: Record<ManageScope, string> }>('GET', `/api/hooks${q(sid)}`),
+  createHook: (h: { event: string; matcher: string; command: string; timeout: number | null; scope: ManageScope }, sid?: string) => call<{ hook: { id: string } }>('POST', `/api/hooks${q(sid)}`, h),
+  updateHook: (id: string, h: { matcher: string; command: string; timeout: number | null }, sid?: string) => call<{ ok: true }>('PUT', `/api/hooks/${enc(id)}${q(sid)}`, h),
+  deleteHook: (id: string, sid?: string) => call<{ ok: true }>('DELETE', `/api/hooks/${enc(id)}${q(sid)}`),
   skills: (sessionId?: string) => call<{ skills: SkillInfo[] }>('GET', `/api/skills${sessionId ? `?session=${enc(sessionId)}` : ''}`),
   skill: (name: string) => call<{ skill: SkillDetail }>('GET', `/api/skills/${enc(name)}`),
   createSkill: (s: { name: string; description: string; body: string }) => call<{ skill: SkillInfo }>('POST', '/api/skills', s),

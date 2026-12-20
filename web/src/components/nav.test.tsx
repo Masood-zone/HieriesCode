@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api, ApiError } from '../api';
-import { filterSessions, groupByDay, shortAgo, Sidebar } from './Sidebar';
+import { filterSessions, groupByDay, Rail, shortAgo, Sidebar } from './Sidebar';
 import { modelLabel } from './ModelPicker';
 import { FirstRun } from './FirstRun';
 
@@ -105,5 +105,52 @@ describe('sidebar search, rename and delete', () => {
     await screen.findByText('Explain this codebase');
     rerender(<Sidebar {...props} searchKey={1} />);
     expect(document.activeElement).toBe(screen.getByLabelText('Search sessions'));
+  });
+});
+
+describe('collapsing the sidebar', () => {
+  const props = { cwd: '/p', folderName: 'p', currentId: null, refreshKey: 0, settingsOpen: false, onNew: () => {}, onOpen: () => {}, onProject: () => {}, onSettings: () => {} };
+  it('shows a Hide button only when it can collapse, and the rail can bring it back', async () => {
+    vi.spyOn(api, 'listSessions').mockResolvedValue({ cwd: '/p', open: [], saved: [] });
+    const collapse = vi.fn();
+    const { rerender } = render(<Sidebar {...props} />);
+    expect(screen.queryByRole('button', { name: 'Hide sidebar' })).toBeNull();
+    rerender(<Sidebar {...props} onCollapse={collapse} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Hide sidebar' }));
+    expect(collapse).toHaveBeenCalled();
+    cleanup();
+    const expand = vi.fn();
+    render(<Rail onNew={() => {}} onSessions={() => {}} onSettings={() => {}} settingsOpen={false} onExpand={expand} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Show sidebar' }));
+    expect(expand).toHaveBeenCalled();
+  });
+});
+
+describe('sidebar width', () => {
+  const props = { cwd: '/p', folderName: 'p', currentId: null, refreshKey: 0, settingsOpen: false, onNew: () => {}, onOpen: () => {}, onProject: () => {}, onSettings: () => {}, onCollapse: () => {} };
+  it('resizes with the keyboard, stays within its limits, remembers the width and resets', async () => {
+    vi.spyOn(api, 'listSessions').mockResolvedValue({ cwd: '/p', open: [], saved: [] });
+    localStorage.clear();
+    render(<Sidebar {...props} />);
+    const handle = screen.getByRole('separator', { name: 'Sidebar width' });
+    expect(handle.getAttribute('aria-valuenow')).toBe('264');
+    handle.focus();
+    await userEvent.keyboard('{ArrowRight}{Shift>}{ArrowRight}{/Shift}');
+    expect(handle.getAttribute('aria-valuenow')).toBe('314');
+    expect(localStorage.getItem('hieries.sidebar.width')).toBe('314');
+    await userEvent.keyboard('{End}');
+    expect(handle.getAttribute('aria-valuenow')).toBe('480');
+    await userEvent.keyboard('{Home}');
+    expect(handle.getAttribute('aria-valuenow')).toBe('200');
+    cleanup();
+    render(<Sidebar {...props} />);
+    expect(screen.getByRole('separator').getAttribute('aria-valuenow')).toBe('200'); // remembered
+    await userEvent.dblClick(screen.getByRole('separator'));
+    expect(screen.getByRole('separator').getAttribute('aria-valuenow')).toBe('264');
+  });
+  it('has no handle where it cannot be resized (the overlay)', () => {
+    vi.spyOn(api, 'listSessions').mockResolvedValue({ cwd: '/p', open: [], saved: [] });
+    render(<Sidebar {...props} overlay />);
+    expect(screen.queryByRole('separator')).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 // MCP (Model Context Protocol) clients: servers configured in
 //   <project>/.mcp.json   project servers (commit them)
 //   ~/.hierieschat/mcp.json   your servers (later file wins per server name)
+//   <install>/mcp.json        servers bundled with HieriesChat (lowest priority; can be turned off in Settings)
 // each shaped { "mcpServers": { "<name>": { "command": "npx", "args": [...], "env": {...}, "cwd": "..."? } } }
 // are spawned on first use and speak JSON-RPC 2.0 over stdio (newline-delimited JSON).
 // Their tools appear to the model as mcp__<server>__<tool>; a server that fails to start or
@@ -9,23 +10,47 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { HOME } from './config.js';
+
+/** Servers that ship with HieriesChat: <install>/mcp.json. Lowest priority: yours and the project's win. */
+export const BUNDLED_MCP_FILE = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), 'mcp.json');
 
 const REQUEST_TIMEOUT = 30_000;
 const MAX_STDERR = 20_000;
 
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; } }; // strip a BOM (PowerShell writes one)
 
-/** Map of server name → { command, args, env, cwd }. The project file wins per server. */
-export function loadMcpConfigs(cwd) {
+const parseServer = (cfg) => ({ command: String(cfg.command), args: Array.isArray(cfg.args) ? cfg.args.map(String) : [], env: cfg.env && typeof cfg.env === 'object' ? cfg.env : {}, cwd: cfg.cwd ? String(cfg.cwd) : undefined });
+
+/** The bundled servers: name → config. Their folder arguments ("." ) mean the project, so they run in it. */
+export function bundledMcpConfigs(cwd) {
+  const out = new Map();
+  if (process.env.HIERIES_BUNDLED_MCP === '0') return out; // the test suite must never start npx
+  for (const [name, cfg] of Object.entries(readJson(BUNDLED_MCP_FILE)?.mcpServers ?? {})) {
+    if (cfg && typeof cfg === 'object' && cfg.command) out.set(name, { ...parseServer(cfg), cwd: cwd });
+  }
+  return out;
+}
+
+/**
+ * Map of server name → { command, args, env, cwd }. The project file wins per server, then yours,
+ * then the bundled servers. Pass `settings` to include the bundled ones (a name in
+ * settings.mcp.disabled turns one off); without it only your own files are read.
+ */
+export function loadMcpConfigs(cwd, settings) {
   const map = new Map();
+  if (settings) {
+    const off = new Set(Array.isArray(settings.mcp?.disabled) ? settings.mcp.disabled : []);
+    for (const [name, cfg] of bundledMcpConfigs(cwd)) if (!off.has(name)) map.set(name, cfg);
+  }
   const files = [path.join(HOME, 'mcp.json'), path.join(cwd, '.mcp.json')];
   for (const f of files) {
     const servers = readJson(f)?.mcpServers;
     if (!servers || typeof servers !== 'object') continue;
     for (const [name, cfg] of Object.entries(servers)) {
       if (!cfg || typeof cfg !== 'object' || !cfg.command) continue;
-      map.set(name, { command: String(cfg.command), args: Array.isArray(cfg.args) ? cfg.args.map(String) : [], env: cfg.env && typeof cfg.env === 'object' ? cfg.env : {}, cwd: cfg.cwd ? String(cfg.cwd) : undefined });
+      map.set(name, parseServer(cfg));
     }
   }
   return map;

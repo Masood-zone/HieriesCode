@@ -159,6 +159,11 @@
       "source": "web-development/tailwind-design-system",
       "from": "claude-code-templates",
       "installed": "2026-12-15"
+    },
+    "computer-use-agents": {
+      "source": "ai-research/computer-use-agents",
+      "from": "claude-code-templates",
+      "installed": "2026-12-20"
     }
   }
 }

@@ -86,7 +86,7 @@ export function reloadContext(session) {
   session.skills = loadSkills(session.cwd, session.settings);
   session.commands = loadCustomCommands(session.cwd, session.settings);
   session.agentTypes = loadAgentTypes(session.cwd, session.settings);
-  session.mcp = loadMcpConfigs(session.cwd); // servers connect on first use, not here
+  session.mcp = loadMcpConfigs(session.cwd, session.settings); // servers connect on first use, not here
   session.snapshot = projectSnapshot(session.cwd, session.settings);
   session.readRoots = skillDirs(session.cwd, session.settings).map((d) => d.dir).filter((d) => fs.existsSync(d));
 }

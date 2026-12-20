@@ -1,6 +1,6 @@
 {
   "name": "@hieriestechcompany/hierieschat-cli",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "HieriesChat (h-chat): an AI coding agent for your terminal. Reads, edits and creates files, runs commands, searches the web and uses skills, powered by NVIDIA NIM Provider.",
   "keywords": [
     "cli",
@@ -30,6 +30,9 @@
     "src/",
     "web/dist/",
     "skills/",
+    "commands/",
+    "mcp.json",
+    "agents/",
     "integrations/",
     "README.md",
     "LICENSE"
@@ -39,7 +42,7 @@
   },
   "scripts": {
     "start": "node cli.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --import ./test/setup.js --test test/*.test.js",
     "eval": "node test/evals/run.js",
     "web:build": "pnpm --dir web install --frozen-lockfile && pnpm --dir web build",
     "web:test": "pnpm --dir web test",

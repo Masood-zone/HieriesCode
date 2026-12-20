@@ -23,7 +23,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HOME, projectDir } from './config.js';
+import { fileURLToPath } from 'node:url';
 import { parseFrontmatter } from './commands.js';
+
+/** Agent types that ship with HieriesChat: <install>/agents. Lowest priority: project, user and .claude files win. */
+export const BUNDLED_AGENTS = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), 'agents');
 
 export const RANKS = ['cavalry', 'infantry'];
 export const RANK_NAME = { cavalry: 'Cavalry', infantry: 'Infantry' };
@@ -66,6 +70,7 @@ export const agentDirs = (cwd, settings = {}) => {
     dirs.push({ dir: path.join(cwd, '.claude', 'agents'), scope: '.claude (project)' });
     dirs.push({ dir: path.join(os.homedir(), '.claude', 'agents'), scope: '.claude (user)' });
   }
+  dirs.push({ dir: BUNDLED_AGENTS, scope: 'bundled' });
   return dirs;
 };
 
