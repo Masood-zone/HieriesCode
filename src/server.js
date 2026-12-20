@@ -25,7 +25,7 @@ import { runTurn, abandonTurn, avgTtftMs, avgTokensPerSec, fixDanglingToolCalls 
 import { compactHistory, currentTokens, estimateTokens, FALLBACK_CONTEXT_WINDOW, DEFAULT_COMPACT_THRESHOLD } from './compact.js';
 import { listTurns, undoFrom, conflictsFrom, checkpoints } from './checkpoint.js';
 import { askAside } from './btw.js';
-import { checkForUpdate, installedState } from './update.js';
+import { checkForUpdate, installedState, performUpdate } from './update.js';
 import { HOME, USER_SETTINGS } from './config.js';
 import { listSessions, loadSession, findSession, listProjects, saveSession, renameSession, deleteSession } from './sessions.js';
 import { getProviders, pinnedContextWindow } from './providers.js';
@@ -103,6 +103,29 @@ export async function startServer(opts = {}) {
   /** Uploaded files waiting to be sent with a message: id → { id, name, path, kind, mime, size, info, text, textPath, note, pages }. */
   const uploads = new Map();
   let port = 0;
+
+  // ── Updates ───────────────────────────────────────────────────────────────
+  // The code this process loaded is the version it keeps reporting, even after an update replaced the
+  // files on disk; the page compares it with what it expects to know whether a restart is still due.
+  const installRoot = opts.installDir ?? path.join(here, '..');
+  const runningVersion = installedState(installRoot).version ?? null;
+  let restartPending = false;
+  let restartTimer = null;
+  const turnsRunning = () => [...open.values()].some((e) => e.running || e.busy);
+  /** After an update: restart the worker (via opts.onRestart, i.e. the supervisor) once no reply is running. */
+  function scheduleRestart() {
+    if (!opts.onRestart || restartPending) return;
+    restartPending = true;
+    const tick = () => {
+      if (turnsRunning()) { restartTimer = setTimeout(tick, 1000); restartTimer.unref?.(); return; }
+      restartTimer = null;
+      // Let the response that announced the update reach the page first.
+      setTimeout(() => { Promise.resolve(opts.onRestart()).catch((e) => log(`restart failed: ${e?.message ?? e}`)); }, 300).unref?.();
+    };
+    restartTimer = setTimeout(tick, 200);
+    restartTimer.unref?.();
+  }
+  const updateInfo = () => ({ running: runningVersion, version: installedState(installRoot).version ?? null, restartPending, restartable: typeof opts.onRestart === 'function' });
 
   // While a reply runs, tell the page how the shared request queue looks (at most once a second).
   const rateTimers = new Map();
@@ -460,7 +483,7 @@ export async function startServer(opts = {}) {
     }
     const body = m === 'POST' || m === 'PUT' ? await readJson(req) : null;
 
-    if (m === 'GET' && parts[0] === 'health') return send(res, 200, { ok: true, cwd });
+    if (m === 'GET' && parts[0] === 'health') return send(res, 200, { ok: true, cwd, version: runningVersion });
 
     if (m === 'GET' && parts[0] === 'events' && parts.length === 1) {
       return events(req, res, entryFor(url.searchParams.get('session')));
@@ -750,9 +773,19 @@ export async function startServer(opts = {}) {
     }
 
     if (m === 'GET' && parts[0] === 'update') {
-      const root = path.join(here, '..');
-      const available = await Promise.race([checkForUpdate(root, path.join(HOME, 'update-check.json')), new Promise((r) => setTimeout(() => r(null), 20_000))]);
-      return send(res, 200, { available, version: installedState(root).version ?? null });
+      if (url.searchParams.get('check') === '0') return send(res, 200, { available: null, ...updateInfo() }); // cheap poll while restarting
+      const available = await Promise.race([checkForUpdate(installRoot, path.join(HOME, 'update-check.json')), new Promise((r) => setTimeout(() => r(null), 20_000))]);
+      return send(res, 200, { available, ...updateInfo() });
+    }
+
+    if (m === 'POST' && parts[0] === 'update') {
+      const r = await performUpdate(installRoot);
+      if (r.ok && r.changed) scheduleRestart();
+      return send(res, 200, {
+        ok: r.ok, from: r.from, to: r.to, changed: r.changed, warnings: r.warnings,
+        ...(r.ok ? {} : { error: r.error, code: r.code, hint: r.hint }),
+        restartPending, restartable: typeof opts.onRestart === 'function', turnsRunning: turnsRunning(),
+      });
     }
 
     if (m === 'GET' && parts[0] === 'projects') {
@@ -903,6 +936,7 @@ export async function startServer(opts = {}) {
 
   const close = () => new Promise((resolve) => {
     stopRateWatch();
+    clearTimeout(restartTimer);
     for (const t of rateTimers.values()) clearTimeout(t);
     for (const entry of open.values()) {
       entry.controller?.abort();

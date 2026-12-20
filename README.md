@@ -121,6 +121,7 @@ h-chat
 | `h-chat keys` / `h-chat keys test <a> <b>` | Show your NVIDIA keys and the key pool; check whether two keys have separate rate limits |
 | `h-chat skills list \| add \| remove` | Manage skills (see [Skills](#skills)) |
 | `h-chat update` | Update to the newest version |
+| `/update` (in a session) | Install the newest version without leaving; then exit and start h-chat again. `h-chat web` offers an "Update now" button and restarts itself (set `HIERIES_NO_SUPERVISOR=1` to run without the restart wrapper) |
 | `h-chat --help` / `--version` | Show all options / the version |
 
 ### Inside a session

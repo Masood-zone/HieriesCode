@@ -780,4 +780,88 @@ test('ask_user: { cancelled: true } dismisses the questions', async () => {
   const rest = collect(s.id, (e) => e.type === 'turn_end');
   assert.equal((await api(`/api/sessions/${s.id}/answer`, { method: 'POST', body: { id: req.id, cancelled: true } })).status, 200);
   assert.match(JSON.stringify(await rest), /dismissed/);
+
+// ── Updates ────────────────────────────────────────────────────────────────
+const { fakeRepo } = await import('./helpers-update.js');
+
+test('GET /api/update reports the running version; POST needs the token and the Host/Origin checks', async () => {
+  const s = (await json('/api/update?check=0')).body;
+  assert.equal(typeof s.running, 'string');
+  assert.equal(s.restartPending, false);
+  assert.equal(s.restartable, false);
+  assert.equal((await api('/api/update', { method: 'POST', token: null })).status, 401);
+  assert.equal((await api('/api/update', { method: 'POST', headers: { origin: 'http://evil.example' } })).status, 403);
+});
+
+test('POST /api/update updates, reports from/to and asks the supervisor to restart', async () => {
+  const r = fakeRepo('1.0.0');
+  r.publish('1.1.0');
+  let restarted = 0;
+  const s = await startServer({ cwd: project, settings, installDir: r.install, onRestart: () => { restarted++; } });
+  try {
+    const get = (p, o = {}) => fetch(`http://127.0.0.1:${s.port}${p}`, { ...o, headers: { [TOKEN_HEADER]: s.token } }).then((x) => x.json());
+    assert.equal((await get('/api/update?check=0')).running, '1.0.0');
+    const res = await get('/api/update', { method: 'POST' });
+    assert.equal(res.ok, true);
+    assert.equal(res.from, '1.0.0');
+    assert.equal(res.to, '1.1.0');
+    assert.equal(res.restartPending, true);
+    assert.equal(res.restartable, true);
+    const after = await get('/api/update?check=0');
+    assert.equal(after.running, '1.0.0'); // this process still runs the old code until the restart
+    assert.equal(after.version, '1.1.0');
+    await new Promise((x) => setTimeout(x, 900));
+    assert.equal(restarted, 1);
+    // Nothing new: no second restart.
+    const again = await get('/api/update', { method: 'POST' });
+    assert.equal(again.changed, false);
+  } finally { await s.close(); }
+});
+
+test('POST /api/update reports a dirty checkout as an error with a hint', async () => {
+  const r = fakeRepo('1.0.0');
+  r.publish('1.1.0');
+  fs.writeFileSync(path.join(r.install, 'package.json'), '{"name":"fake-hchat","version":"1.0.0","x":1}');
+  const s = await startServer({ cwd: project, settings, installDir: r.install, onRestart: () => assert.fail('must not restart') });
+  try {
+    const res = await fetch(`http://127.0.0.1:${s.port}/api/update`, { method: 'POST', headers: { [TOKEN_HEADER]: s.token } }).then((x) => x.json());
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'dirty');
+    assert.ok(res.hint);
+    assert.equal(res.restartPending, false);
+  } finally { await s.close(); }
+});
+
+test('the restart waits until no reply is running (drain)', async () => {
+  const r = fakeRepo('1.0.0');
+  r.publish('1.1.0');
+  let restarted = 0;
+  const s = await startServer({ cwd: project, settings, installDir: r.install, onRestart: () => { restarted++; } });
+  const get = (p, o = {}) => fetch(`http://127.0.0.1:${s.port}${p}`, { ...o, headers: { [TOKEN_HEADER]: s.token, 'content-type': 'application/json' } });
+  let release;
+  hold = new Promise((x) => { release = x; });
+  try {
+    const sess = await (await get('/api/sessions', { method: 'POST', body: '{}' })).json();
+    assert.equal((await get(`/api/sessions/${sess.id}/prompt`, { method: 'POST', body: JSON.stringify({ text: 'busy' }) })).status, 202);
+    const res = await (await get('/api/update', { method: 'POST' })).json();
+    assert.equal(res.ok, true);
+    assert.equal(res.restartPending, true);
+    assert.equal(res.turnsRunning, true);
+    await new Promise((x) => setTimeout(x, 1800));
+    assert.equal(restarted, 0, 'must not restart while a reply runs');
+    hold = null; release();
+    await get(`/api/sessions/${sess.id}/interrupt`, { method: 'POST', body: JSON.stringify({ force: true }) });
+    for (let i = 0; i < 40 && !restarted; i++) await new Promise((x) => setTimeout(x, 100));
+    assert.equal(restarted, 1);
+  } finally { hold = null; release?.(); await s.close(); }
+});
+
+test('index.html is never cached, so a reload picks up a new build', async () => {
+  const dist = fs.mkdtempSync(path.join(tmp, 'dist-'));
+  fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html><title>x</title>');
+  const s = await startServer({ cwd: project, settings, distDir: dist });
+  try {
+    const res = await fetch(`http://127.0.0.1:${s.port}/`);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+  } finally { await s.close(); }
 });

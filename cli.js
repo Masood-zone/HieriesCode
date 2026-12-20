@@ -15,7 +15,7 @@ import { loadEnv, loadSettings, saveUserSetting, addUserSettingItem, maskSecrets
 import { createSession, setModel, resetHistory, refreshSystemPrompt, resumeInto, startSession, expandSlash, prepareInput, setPermissionMode } from './src/session.js';
 import { createRenderer } from './src/render.js';
 import { runPrint, FORMATS } from './src/print.js';
-import { selfUpdate, installedState, changedSince, checkForUpdate } from './src/update.js';
+import { selfUpdate, performUpdate, installedState, changedSince, checkForUpdate } from './src/update.js';
 import { addMemory, MEMORY_FILE } from './src/memory.js';
 import { HOOK_EVENTS } from './src/hooks.js';
 import { getProviders, pinnedContextWindow } from './src/providers.js';
@@ -124,7 +124,7 @@ const has = (...names) => names.some((n) => flags.has(n));
 let cmd = COMMANDS.includes(opts.positional[0]) ? opts.positional.shift() : null;
 if (has('-h', '--help') || cmd === 'help') { console.log(HELP_TEXT); process.exit(0); }
 if (has('-v', '--version') || cmd === 'version') { console.log(VERSION); process.exit(0); }
-if (cmd === 'update') process.exit(selfUpdate(here));
+if (cmd === 'update') process.exit(await selfUpdate(here));
 if (cmd === 'resume') { flags.add('resume'); if (!opts.session && opts.positional[0]) opts.session = opts.positional.shift(); cmd = null; }
 const known = new Set(['-p', '--print', '-c', '--continue', 'resume', '--include-partial-messages', '--dangerously-skip-permissions', '--skip-permissions', '--no-thinking', '--thinking', '--verbose', '--inline']);
 const SKILL_FLAGS = ['--bundle', '--project', '--user', '--force'];
@@ -167,20 +167,41 @@ if (cmd === 'web') {
   }
   const origins = dev ? ['http://localhost:5173', 'http://127.0.0.1:5173'] : [];
   const log = (m) => console.error(c.grey(m));
-  let srv;
-  try { srv = await startServer({ cwd: process.cwd(), port: wanted, origins, log }); }
-  catch (e) {
-    if (e.code !== 'EADDRINUSE' || opts.port != null) die(`Could not start the server: ${e.message}`);
-    srv = await startServer({ cwd: process.cwd(), port: 0, origins, log }); // the usual port is taken: use any free one
+  // Supervisor: this process stays up and runs the server as a child, so an update from the web app
+  // can restart it (same port, same link). Skipped for --dev, in tests, or with HIERIES_NO_SUPERVISOR.
+  const { superviseWeb, CHILD_ENV, RESTART_CODE } = await import('./src/supervisor.js');
+  const isChild = process.env[CHILD_ENV] === '1' && typeof process.send === 'function';
+  if (!isChild && !dev && !process.env.HIERIES_NO_SUPERVISOR) {
+    const { newToken } = await import('./src/server.js');
+    const code = await superviseWeb({
+      script: fileURLToPath(import.meta.url), args: process.argv.slice(2), token: newToken(), log: (m) => log(`h-chat web: ${m}`),
+      port: opts.port != null ? Number(opts.port) : null,
+    });
+    process.exit(code);
   }
+  const restarted = process.env.HIERIES_WEB_RESTARTED === '1';
+  const fixedToken = isChild ? process.env.HIERIES_WEB_TOKEN || undefined : undefined;
+  let srv;
+  // Under the supervisor, an update asks this process to exit with the restart code once no reply is running.
+  const onRestart = isChild ? async () => { forgetRunning(srv.token); await srv.close(); process.exit(RESTART_CODE); } : undefined;
+  try { srv = await startServer({ cwd: process.cwd(), port: wanted, origins, log, token: fixedToken, onRestart }); }
+  catch (e) {
+    if (e.code !== 'EADDRINUSE' || (opts.port != null && !restarted)) die(`Could not start the server: ${e.message}`);
+    srv = await startServer({ cwd: process.cwd(), port: 0, origins, log, token: fixedToken, onRestart }); // the usual port is taken: use any free one
+  }
+  if (isChild) process.send({ type: 'ready', port: srv.port });
+  if (restarted) console.error(c.grey('HieriesCode restarted; the open page reconnects on its own.'));
+  else {
   console.log(c.bold('HieriesCode') + c.grey(` is running for ${process.cwd()}`));
   console.log(`  ${srv.url}`);
   if (dev) console.log(c.grey(`  dev: run "pnpm --dir web dev" and open http://localhost:5173/#token=${srv.token}&port=${srv.port}`));
   console.log(c.grey('  Only this computer can reach it. Keep the link private: it can run commands here. Ctrl+C stops it.'));
   if (!has('--no-open') && !dev) openBrowser(srv.url);
+  }
   if (!dev) recordRunning(srv);
   process.on('exit', () => forgetRunning(srv.token));
-  const stop = async () => { forgetRunning(srv.token); await srv.close(); process.exit(0); };
+  let stopping = false;
+  const stop = async () => { if (stopping) return; stopping = true; forgetRunning(srv.token); await srv.close(); process.exit(0); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   await new Promise(() => {}); // run until stopped
@@ -962,6 +983,7 @@ const HELP = [
   ['/mcp', 'list configured MCP servers'],
   ['/config', 'show settings files and values'],
   ['/status', 'model, provider, context and rate usage'],
+  ['/update', 'install the newest HieriesChat (then exit and start h-chat again)'],
   ['/stats', 'tokens, cache hits, speed and retries for this session'],
   ['/agents', 'Cavalry and Infantry sent in this session, and the agent types you can send'],
   ['/exit', 'quit (or Ctrl+C twice)'],
@@ -1282,6 +1304,16 @@ async function command(input) {
       line(c.grey(`  Add your own in ${path.join(projectDir(session.cwd), 'agents')}/<name>.md`));
       return;
     }
+    case '/update': {
+      line(c.grey('  Updating HieriesChat…'));
+      const r = await performUpdate(here, { onStep: (m) => line(c.grey('  ' + m)) });
+      for (const w of r.warnings) line(c.light('  ' + w));
+      if (!r.ok) { line(c.red('  ' + r.error)); if (r.hint) line(c.grey(`  Try: ${r.hint}`)); return; }
+      if (!r.changed) { line(c.green(`  You already have the latest version (${r.from}).`)); return; }
+      updateAvailable = false;
+      line(c.green(`  Updated ${r.from} → ${r.to}.`) + ' Exit and start h-chat again (' + c.accent('h-chat resume') + ' continues this chat).');
+      return;
+    }
     case '/exit': case '/quit':
       exit();
       return;
@@ -1389,14 +1421,20 @@ function footer(stats) {
 // ── Notices above the input ─────────────────────────────────────────────────
 const installedAtStart = installedState(here);
 let updateAvailable = false;
+const UPDATE_RECHECK_MS = 30 * 60_000;
 if (settings.autoUpdateCheck !== false && !process.env.HIERIES_NO_UPDATE_CHECK) {
-  checkForUpdate(here, path.join(HOME, 'update-check.json')).then((v) => { updateAvailable = v === true; }, () => {});
+  const cacheFile = path.join(HOME, 'update-check.json');
+  const recheck = () => checkForUpdate(here, cacheFile, { maxAgeMs: UPDATE_RECHECK_MS }).then((v) => { if (v === true) updateAvailable = true; }, () => {});
+  checkForUpdate(here, cacheFile).then((v) => { updateAvailable = v === true; }, () => {});
+  setInterval(() => { if (!updateAvailable) recheck(); }, UPDATE_RECHECK_MS).unref();
 }
 
 /** The right-aligned notice over the input, or ''. */
 function notice() {
-  if (changedSince(here, installedAtStart)) return c.green('✔ Update installed') + c.grey(' · Restart to update');
-  if (updateAvailable) return c.accent('Update available') + c.grey(' · run h-chat update');
+  if (changedSince(here, installedAtStart)) {
+    return c.green(`✔ Updated to v${installedState(here).version}`) + c.grey(' · exit and start h-chat again (h-chat resume continues this chat)');
+  }
+  if (updateAvailable) return c.accent('Update available') + c.grey(' · exit and run h-chat update, then start h-chat again');
   return '';
 }
 

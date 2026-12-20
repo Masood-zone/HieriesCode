@@ -61,6 +61,9 @@ export interface SkillInfo { name: string; description: string; scope: string; e
 /** One skill's full SKILL.md: the frontmatter fields plus the markdown body. */
 export interface SkillDetail { name: string; description: string; body: string; scope: string; editable: boolean; file: string }
 
+/** running: the version this server process loaded. version: what is on disk now (differs after an update, until the restart). */
+export interface UpdateInfo { available: boolean | null; version: string | null; running: string | null; restartPending: boolean; restartable: boolean }
+export interface UpdateResult { ok: boolean; from: string; to: string; changed: boolean; warnings: string[]; error?: string; code?: string; hint?: string; restartPending: boolean; restartable: boolean; turnsRunning: boolean }
 export interface Project { cwd: string; cwdShort: string; name: string; updated: string | null; sessions: number }
 export interface ModelInfo { spec: string; id: string; provider: string; context: number | null; vision: boolean; tools: boolean }
 export interface ModelGroup { id: string; name: string; local: boolean; models: ModelInfo[] }
@@ -233,7 +236,9 @@ export const api = {
   agentTypes: (sessionId?: string) => call<{ types: AgentTypeInfo[]; folders: { scope: string; dir: string }[]; limits: { maxCavalry: number; maxInfantry: number; maxAgentsPerTurn: number } }>('GET', `/api/agent-types${sessionId ? `?session=${enc(sessionId)}` : ''}`),
   stopAgent: (id: string, agentId: string) => call<{ ok: true }>('POST', `/api/sessions/${enc(id)}/agents/${enc(agentId)}/stop`, {}),
   deleteUpload: (uploadId: string) => call<{ ok: true }>('DELETE', `/api/uploads/${enc(uploadId)}`),
-  update: () => call<{ available: boolean | null; version: string | null }>('GET', '/api/update'),
+  /** check=false skips the (slow) look for a newer version: a cheap poll for the running version. */
+  update: (check = true) => call<UpdateInfo>('GET', check ? '/api/update' : '/api/update?check=0'),
+  runUpdate: () => call<UpdateResult>('POST', '/api/update'),
   setSettings: (id: string, settings: { effort?: string | null; thinking?: boolean }) => call<SessionInfo>('POST', `/api/sessions/${enc(id)}/settings`, settings),
   getSession: (id: string) => call<SessionInfo>('GET', `/api/sessions/${enc(id)}`),
   prompt: (id: string, text: string, attachments: Attachments = {}) => call<{ ok: true }>('POST', `/api/sessions/${enc(id)}/prompt`, { text, ...attachments }),
