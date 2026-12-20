@@ -352,6 +352,8 @@ Any OpenAI-compatible provider works. Log in with `h-chat login <provider>`, the
 | Fallback model | `"fallbackModel"` in settings | none |
 | Helper model | `"auxModel"`: a cheaper model for compaction summaries, and for Cavalry and Infantry unless `"cavalryModel"` / `"infantryModel"` are set | the main model |
 | Agents | `"maxCavalry"`, `"maxInfantry"`, `"maxAgentsPerTurn"` and more ([Cavalry and Infantry](#cavalry-and-infantry-agents-that-delegate)) | 2, 3, 12 |
+| MCP servers | `.mcp.json` in the project or `~/.hierieschat/mcp.json` ([MCP](#mcp-servers)) | none |
+| Claude-style files | `~/.claude/agents`, `~/.claude/commands`, `~/.claude/settings*.json` and the project equivalents are read too; `"commands": { "readClaudeDirs": false }` / `"agents": { "readClaudeDirs": false }` turn that off | on |
 | Key pool | `"keyPool": ["nvidia", "nvidia-work"]`: NVIDIA keys Cavalry and Infantry may share ([Rate limits](#rate-limits)) | off |
 | Biggest upload | `"maxUploadBytes"` in HieriesCode, per file | 8 GB |
 | Planning model | `"planModel"`: used while the mode is Plan | the main model |
@@ -411,6 +413,22 @@ A skill is a playbook the model loads when a task matches it. HieriesChat ships 
 ~/.hierieschat/skills/<name>/SKILL.md   your skills
 .claude/skills, ~/.claude/skills         read too, so existing Claude-style skills work
 ```
+
+The same catalog installs the other component kinds. `h-chat add "<npx line>"` (or `/add <npx line>` in a session) works out the kind from the flag and puts it where HieriesChat reads it:
+
+```
+h-chat add "npx claude-code-templates@latest --command git-workflow/commit"   → commands (invoked as /commit)
+h-chat add "npx claude-code-templates@latest --agent data-ai/reviewer"       → agent types (sent with send_infantry/send_cavalry, or /reviewer)
+h-chat add "npx claude-code-templates@latest --mcp filesystem/filesystem-access" → .mcp.json (see below)
+h-chat add "npx claude-code-templates@latest --hook git-workflow/smart-commit"  → hooks in settings.json
+h-chat add "npx claude-code-templates@latest --setting common/…"                → settings merged in
+```
+
+Add `--project` to install into the project instead of your home folder. Claude Code **mods** (TypeScript function-hook plugins) are not supported: they run inside Claude Code's own engine, not here — use hooks for the same automation.
+
+### MCP servers
+
+Servers in `<project>/.mcp.json` or `~/.hierieschat/mcp.json` (`{ "mcpServers": { "name": { "command", "args", "env"?, "cwd"? } } }`) are spawned on first use and speak MCP over stdio. Their tools appear to the model as `mcp__<server>__<tool>` and follow your permission mode and deny list like any other tool. A server that fails to start is skipped with a warning — it never blocks the conversation. `/mcp` lists the configured servers.
 
 ```markdown
 ---

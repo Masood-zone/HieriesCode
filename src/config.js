@@ -53,9 +53,19 @@ export function merge(a, b) {
   return out;
 }
 
-/** Merged settings for this folder. `_sources` lists the files that were read. */
+/** Merged settings for this folder. `_sources` lists the files that were read.
+ *  Claude-style settings (~/.claude/settings.json, <project>/.claude/settings.json and
+ *  settings.local.json — where claude-code-templates writes hooks) are read first, so your own
+ *  settings win. */
 export function loadSettings(cwd) {
-  const files = [USER_SETTINGS, path.join(projectDir(cwd), 'settings.json'), path.join(projectDir(cwd), 'settings.local.json')];
+  const files = [
+    path.join(os.homedir(), '.claude', 'settings.json'),
+    path.join(cwd, '.claude', 'settings.json'),
+    path.join(cwd, '.claude', 'settings.local.json'),
+    USER_SETTINGS,
+    path.join(projectDir(cwd), 'settings.json'),
+    path.join(projectDir(cwd), 'settings.local.json'),
+  ];
   let settings = {};
   const sources = [];
   for (const f of files) {

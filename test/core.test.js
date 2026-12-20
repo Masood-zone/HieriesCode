@@ -672,3 +672,63 @@ test('/<agent-name> expands to a delegation prompt; built-ins and unknown names 
   assert.equal(expandSlash(session, '/cavalry do it'), null, 'built-in types are not slash commands');
   assert.equal(expandSlash(session, '/nope do it'), null);
 });
+
+test('Claude-style .claude/commands are loaded and win over ~/.claude but lose to .hierieschat', async () => {
+  const { loadCustomCommands } = await import('../src/commands.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hchat-claude-cmds-'));
+  const home = path.join(tmp, 'home');
+  fs.mkdirSync(path.join(home, '.claude', 'commands'), { recursive: true });
+  fs.mkdirSync(path.join(dir, '.claude', 'commands', 'git'), { recursive: true });
+  fs.mkdirSync(path.join(dir, '.hierieschat', 'commands'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude', 'commands', 'shared.md'), '---\ndescription: user claude\n---\nuser claude body');
+  fs.writeFileSync(path.join(dir, '.claude', 'commands', 'shared.md'), '---\ndescription: project claude\n---\nproject claude body');
+  fs.writeFileSync(path.join(dir, '.claude', 'commands', 'git', 'commit.md'), '---\ndescription: commit\n---\ncommit body');
+  fs.writeFileSync(path.join(dir, '.hierieschat', 'commands', 'shared.md'), '---\ndescription: mine\n---\nmine body');
+
+  const map = loadCustomCommands(dir, { commands: { readClaudeDirs: false } });
+  assert.equal(map.get('shared').scope, 'project', 'off with readClaudeDirs: false: only .hierieschat remains');
+
+  const on = loadCustomCommands(dir);
+  assert.equal(on.get('shared').description, 'mine', '.hierieschat wins over .claude');
+  assert.equal(on.get('git:commit').description, 'commit', 'sub-folders namespace the name');
+  assert.equal(on.get('git:commit').scope, '.claude (project)');
+
+  const off = loadCustomCommands(dir, { commands: { readClaudeDirs: false } });
+  assert.equal(off.get('git:commit'), undefined);
+});
+
+test('expandCommand runs Claude-style !`command` dynamic context', async () => {
+  const { expandCommand } = await import('../src/commands.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hchat-cmd-eval-'));
+  const cmd = { body: 'Status: !`node -e "console.log(1+1)"` and $ARGUMENTS' };
+  const out = expandCommand(cmd, 'extra', dir);
+  assert.match(out, /Status: 2 and extra/);
+  assert.match(out, /extra/);
+  const bad = expandCommand({ body: '!`exit 3`' }, '', dir);
+  assert.match(bad, /command failed/);
+});
+
+test('loadSettings reads Claude-style settings files, with the project ones winning', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hchat-claude-settings-'));
+  const claudeDir = path.join(dir, '.claude');
+  fs.mkdirSync(claudeDir, { recursive: true });
+  fs.mkdirSync(path.join(dir, '.hierieschat'), { recursive: true });
+  fs.writeFileSync(path.join(claudeDir, 'settings.local.json'), JSON.stringify({
+    hooks: { PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'echo hi' }] }] },
+  }));
+  fs.writeFileSync(path.join(dir, '.hierieschat', 'settings.json'), JSON.stringify({ maxTurns: 42 }));
+  const { loadSettings } = await import('../src/config.js');
+  const s = loadSettings(dir);
+  assert.equal(s.maxTurns, 42);
+  assert.equal(s.hooks?.PostToolUse?.[0]?.matcher, 'Edit', 'Claude-style hooks come through');
+  assert.ok(s._sources.some((f) => f.includes('.claude')));
+});
+
+test('parseComponentSpec detects the kind from an npx line or a bare list', async () => {
+  const { parseComponentSpec } = await import('../src/skillinstall.js');
+  assert.deepEqual(parseComponentSpec('npx claude-code-templates@latest --command git-workflow/commit'), { kind: 'command', specs: ['git-workflow/commit'] });
+  assert.deepEqual(parseComponentSpec('--mcp filesystem/filesystem-access,github/github-mcp'), { kind: 'mcp', specs: ['filesystem/filesystem-access', 'github/github-mcp'] });
+  assert.deepEqual(parseComponentSpec('npx claude-code-templates@latest --hook git-workflow/smart-commit'), { kind: 'hook', specs: ['git-workflow/smart-commit'] });
+  assert.deepEqual(parseComponentSpec('development/senior-backend'), { kind: 'skill', specs: ['development/senior-backend'] });
+  assert.throws(() => parseComponentSpec('--command ../escape'), /not a valid component path/);
+});

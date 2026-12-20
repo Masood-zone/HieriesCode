@@ -26,6 +26,7 @@
 // main session's own.
 import { streamChat, isAbort, DEFAULT_IDLE_MS } from './api.js';
 import { enabledToolSchemas, runTool, runCheckCommand, describeCall, LABELS } from './tools.js';
+import { mcpSchemas, mcpCall } from './mcp.js';
 import { keysFor, resolveTarget, replyLimit } from './providers.js';
 import { runHooks } from './hooks.js';
 import { WRITE_TOOLS } from './permissions.js';
@@ -248,7 +249,7 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
       if (!compactFailed && (await shouldCompact(session))) await compact('Context is nearly full, compacting the conversation…');
       emit({ type: 'request_start', step });
       stats.requests++;
-      const tools = enabledToolSchemas(session.permissions);
+      const tools = enabledToolSchemas(session.permissions).concat(await mcpSchemas(session).catch(() => []));
       let reply;
       // Plan mode may use its own model (planModel); after a failure, the fallback model.
       const planTarget = session.permissions?.mode === 'plan' ? settingTarget(session, 'planModel', emit) : null;
@@ -465,6 +466,15 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
       if (name === 'task') res = await deploy(session, 'infantry', { ...args, access: 'read' }, forcesIo);
       else if (name === 'send_cavalry') res = await deploy(session, 'cavalry', args, forcesIo);
       else if (name === 'send_infantry') res = await deploy(session, 'infantry', args, forcesIo);
+      else if (name.startsWith('mcp__')) {
+        // MCP tools follow the same deny list as built-ins.
+        if (session.permissions?.deny?.has(name)) {
+          res = { summary: 'Disabled by settings', result: `The tool ${name} is disabled by the user's settings. Do not use it.`, isError: true };
+        } else {
+          const out = await mcpCall(session, name, args);
+          res = { summary: `MCP ${name.split('__')[1] ?? ''}`, result: out, isError: out.startsWith('Error:') };
+        }
+      }
       else res = await runTool(name, args, ctx);
     } catch (e) {
       if (isAbort(e)) return { summary: 'Interrupted', result: 'Interrupted by user.', isError: true };

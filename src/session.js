@@ -12,6 +12,7 @@ import { loadCustomCommands, expandCommand } from './commands.js';
 import { runHooks } from './hooks.js';
 import { normalizeMode, DEFAULT_MODE } from './permissions.js';
 import { loadAgentTypes } from './agents.js';
+import { loadMcpConfigs } from './mcp.js';
 import { forcesPrompt, restoreAgents } from './forces.js';
 
 const toSet = (...lists) => new Set(lists.flat().flatMap((x) => String(x ?? '').split(/[,\s]+/)).filter(Boolean));
@@ -83,8 +84,9 @@ export function setModel(session, spec) {
 export function reloadContext(session) {
   session.memory = loadMemory(session.cwd);
   session.skills = loadSkills(session.cwd, session.settings);
-  session.commands = loadCustomCommands(session.cwd);
+  session.commands = loadCustomCommands(session.cwd, session.settings);
   session.agentTypes = loadAgentTypes(session.cwd, session.settings);
+  session.mcp = loadMcpConfigs(session.cwd); // servers connect on first use, not here
   session.snapshot = projectSnapshot(session.cwd, session.settings);
   session.readRoots = skillDirs(session.cwd, session.settings).map((d) => d.dir).filter((d) => fs.existsSync(d));
 }
@@ -169,7 +171,7 @@ export function expandSlash(session, input) {
   const args = m[2] ?? '';
   if (name === 'init') return { text: INIT_PROMPT + (args ? `\n\nExtra instructions: ${args}` : ''), kind: 'init' };
   const cmd = session.commands.get(name);
-  if (cmd) return { text: expandCommand(cmd, args), kind: 'command' };
+  if (cmd) return { text: expandCommand(cmd, args, session.cwd), kind: 'command' };
   const skill = session.skills.get(name);
   if (skill) {
     return {
