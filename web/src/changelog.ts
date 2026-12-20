@@ -4,6 +4,14 @@ export interface Release { version: string; date: string; summary: string; added
 
 export const CHANGELOG: Release[] = [
   {
+    version: '2.11.0', date: '2026-12-20',
+    summary: 'The context7 agent: answers from live documentation.',
+    added: [
+      'The context7 agent: answers library and framework questions from up-to-date documentation instead of memory. Ships with the Context7 MCP server (bundled, can be turned off in Settings).',
+    ],
+    updated: [],
+  },
+  {
     version: '2.10.0', date: '2026-12-20',
     summary: 'A cleaner conversation, and a place to see what changed.',
     added: [
