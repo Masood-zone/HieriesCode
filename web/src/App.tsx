@@ -225,7 +225,7 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
               )}
             </div>
             <Home folder={info?.folder ?? ''} cwd={cwd} composer={<>{banners}{composerEl}</>} onProject={(dir) => go({ cwd: dir })}
-              onSuggest={(t) => composer.current?.setText(t)} empty={info?.empty ? <EmptyProject folder={info.folder} /> : null} />
+              onSuggest={(t) => composer.current?.setText(t)} onOpenChangelog={() => setChangelog(true)} empty={info?.empty ? <EmptyProject folder={info.folder} /> : null} />
             {s.sendError && <p role="alert" className="mx-auto mb-6 max-w-[760px] rounded-card bg-danger-tint px-4 py-3 text-[14px] text-danger">{s.sendError}</p>}
           </>
         ) : (

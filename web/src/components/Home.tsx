@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Folder } from 'lucide-react';
 import { api, type Project } from '../api';
+import { CHANGELOG, BUILD_VERSION, hasUnseenRelease } from '../changelog';
 import { LogoMark } from './Logo';
 import { OpenFolder } from './Sidebar';
 
@@ -16,13 +17,18 @@ function ago(iso: string | null) {
   return `${Math.floor(s / 86_400)} days ago`;
 }
 
-export function Home({ folder, cwd, composer, onSuggest, onProject, empty = null }: {
+export function Home({ folder, cwd, composer, onSuggest, onProject, onOpenChangelog, empty = null }: {
   folder: string; cwd: string | null; composer: ReactNode; onSuggest: (text: string) => void; onProject: (cwd: string) => void;
+  /** Open the full changelog dialog. */
+  onOpenChangelog?: () => void;
   /** Shown instead of the suggestions when the folder is empty (20f). */
   empty?: ReactNode;
 }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [opening, setOpening] = useState(false);
+  // The latest release the user hasn't seen yet (if the dialog already showed it after the reload,
+  // closing the dialog marks it seen and this disappears).
+  const unseenRelease = hasUnseenRelease() ? CHANGELOG[0] : null;
   useEffect(() => { api.projects().then((r) => setProjects(r.projects)).catch(() => {}); }, []);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -30,6 +36,25 @@ export function Home({ folder, cwd, composer, onSuggest, onProject, empty = null
         <LogoMark size={52} />
         <h1 className="mt-5 text-center font-display text-[30px] font-semibold tracking-tight">What should we build in {folder}?</h1>
         <div className="mt-7 w-full">{composer}</div>
+        {unseenRelease && (
+          <section className="mt-4 w-full">
+            <div className="mb-2 flex items-center justify-between px-1">
+              <h2 className="text-[13px] font-medium text-muted">What’s new</h2>
+              <button type="button" onClick={onOpenChangelog} className="text-[13px] font-medium text-gold-text">See all</button>
+            </div>
+            <div className="rounded-card border border-border bg-surface px-4 py-3">
+              <h3 className="font-display text-[15px] font-semibold">v{unseenRelease.version}</h3>
+              <p className="mt-0.5 text-[14px] text-muted">{unseenRelease.summary}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {unseenRelease.added.map((t) => (
+                  <span key={t} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-success bg-success-tint text-[12px] text-success">
+                    <span aria-hidden className="mt-[0.1em] h-1 w-1 shrink-0 rounded-full bg-success" />{t}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
         {empty}
         {!empty && <div className="mt-4 flex flex-wrap justify-center gap-2">
           {SUGGESTIONS.map((s) => (
