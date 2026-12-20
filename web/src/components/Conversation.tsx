@@ -5,7 +5,7 @@ import type { AgentNode, Item } from '../transcript';
 import { groupTurns, type Turn } from '../group';
 import { PlanCard } from './PlanCard';
 import { QuestionCard } from './QuestionCard';
-import { AnswerBlock, RewoundRow, SkillLoadedRow, CompactedDivider, ExploreRow, NoticeRow, TasksCard, ThinkingRow, TurnFooter, UserBlock } from './blocks';
+import { AnswerBlock, RewoundRow, SkillLoadedRow, CommandsRow, CompactedDivider, ExploreRow, NoticeRow, TasksCard, ThinkingRow, TurnFooter, UserBlock } from './blocks';
 import { MessageEdit } from './MessageEdit';
 import { AgentsProvider, ToolOrAgent } from './Agents';
 
@@ -118,6 +118,7 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
               {turn.user?.expanded === 'skill' && !isEditing && <SkillLoadedRow name={turn.user.text.match(/^\/([\w.:-]+)/)?.[1] ?? ''} />}
               {turn.blocks.map((b) => {
                 if (b.kind === 'explore') return <ExploreRow key={b.key} tools={b.tools} />;
+                if (b.kind === 'commands') return <CommandsRow key={b.key} tools={b.tools} awaitingKey={waitingOn} />;
                 const it = b.item;
                 switch (it.kind) {
                   case 'thinking': return <ThinkingRow key={b.key} item={it} />;
