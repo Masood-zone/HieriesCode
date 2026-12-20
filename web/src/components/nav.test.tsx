@@ -125,3 +125,32 @@ describe('collapsing the sidebar', () => {
     expect(expand).toHaveBeenCalled();
   });
 });
+
+describe('sidebar width', () => {
+  const props = { cwd: '/p', folderName: 'p', currentId: null, refreshKey: 0, settingsOpen: false, onNew: () => {}, onOpen: () => {}, onProject: () => {}, onSettings: () => {}, onCollapse: () => {} };
+  it('resizes with the keyboard, stays within its limits, remembers the width and resets', async () => {
+    vi.spyOn(api, 'listSessions').mockResolvedValue({ cwd: '/p', open: [], saved: [] });
+    localStorage.clear();
+    render(<Sidebar {...props} />);
+    const handle = screen.getByRole('separator', { name: 'Sidebar width' });
+    expect(handle.getAttribute('aria-valuenow')).toBe('264');
+    handle.focus();
+    await userEvent.keyboard('{ArrowRight}{Shift>}{ArrowRight}{/Shift}');
+    expect(handle.getAttribute('aria-valuenow')).toBe('314');
+    expect(localStorage.getItem('hieries.sidebar.width')).toBe('314');
+    await userEvent.keyboard('{End}');
+    expect(handle.getAttribute('aria-valuenow')).toBe('480');
+    await userEvent.keyboard('{Home}');
+    expect(handle.getAttribute('aria-valuenow')).toBe('200');
+    cleanup();
+    render(<Sidebar {...props} />);
+    expect(screen.getByRole('separator').getAttribute('aria-valuenow')).toBe('200'); // remembered
+    await userEvent.dblClick(screen.getByRole('separator'));
+    expect(screen.getByRole('separator').getAttribute('aria-valuenow')).toBe('264');
+  });
+  it('has no handle where it cannot be resized (the overlay)', () => {
+    vi.spyOn(api, 'listSessions').mockResolvedValue({ cwd: '/p', open: [], saved: [] });
+    render(<Sidebar {...props} overlay />);
+    expect(screen.queryByRole('separator')).toBeNull();
+  });
+});

@@ -32,6 +32,12 @@ export function groupByDay<T extends { updated: string }>(list: T[], now = new D
 const GROUP_ICON = { Today: MessageSquare, Yesterday: History, Earlier: Archive };
 
 /** Which sidebar sections (24) are collapsed, kept in this browser only. */
+const WIDTH_KEY = 'hieries.sidebar.width';
+export const SIDEBAR_MIN = 200, SIDEBAR_MAX = 480, SIDEBAR_DEFAULT = 264;
+export const clampWidth = (w: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(w)));
+function loadWidth(): number {
+  try { const n = Number(localStorage.getItem(WIDTH_KEY)); return n ? clampWidth(n) : SIDEBAR_DEFAULT; } catch { return SIDEBAR_DEFAULT; }
+}
 const SECTIONS_KEY = 'hieries.sidebar.sections';
 function loadCollapsed(): Record<string, boolean> {
   try { return JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? '{}') as Record<string, boolean>; } catch { return {}; }
@@ -62,6 +68,18 @@ export function Sidebar({ cwd, folderName, currentId, refreshKey, settingsOpen, 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(loadCollapsed);
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() => draftSessions());
   const search = useRef<HTMLInputElement>(null);
+  // Width: drag the handle on the right edge (or focus it and use the arrow keys); double-click resets.
+  const [width, setWidthState] = useState(loadWidth);
+  const setWidth = (w: number) => { const v = clampWidth(w); setWidthState(v); try { localStorage.setItem(WIDTH_KEY, String(v)); } catch { /* private mode */ } };
+  const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = width;
+    const move = (ev: PointerEvent) => setWidth(w0 + ev.clientX - x0);
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); document.body.style.cursor = ''; document.body.style.userSelect = ''; };
+    document.body.style.cursor = 'col-resize'; document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
   useEffect(() => {
     if (!cwd) return;
     let live = true;
@@ -100,8 +118,21 @@ export function Sidebar({ cwd, folderName, currentId, refreshKey, settingsOpen, 
   const shown = filterSessions(sessions, query);
 
   return (
-    <aside className={`flex w-[264px] shrink-0 flex-col border-r border-border bg-sidebar px-4 py-5 ${overlay ? 'absolute inset-y-0 left-0 z-50 shadow-composer' : ''}`} aria-label="Sessions"
+    <aside style={{ width: overlay ? SIDEBAR_DEFAULT : width }} className={`relative flex shrink-0 flex-col border-r border-border bg-sidebar px-4 py-5 ${overlay ? 'absolute inset-y-0 left-0 z-50 shadow-composer' : ''}`} aria-label="Sessions"
       onKeyDown={(e) => { if (overlay && e.key === 'Escape') { e.preventDefault(); onClose?.(); } }}>
+      {onCollapse && !overlay && (
+        <div role="separator" aria-orientation="vertical" aria-label="Sidebar width" aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={width} tabIndex={0}
+          title="Drag to resize, double-click to reset"
+          onPointerDown={startDrag} onDoubleClick={() => setWidth(SIDEBAR_DEFAULT)}
+          onKeyDown={(e) => {
+            const step = e.shiftKey ? 40 : 10;
+            if (e.key === 'ArrowLeft') { e.preventDefault(); setWidth(width - step); }
+            else if (e.key === 'ArrowRight') { e.preventDefault(); setWidth(width + step); }
+            else if (e.key === 'Home') { e.preventDefault(); setWidth(SIDEBAR_MIN); }
+            else if (e.key === 'End') { e.preventDefault(); setWidth(SIDEBAR_MAX); }
+          }}
+          className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 after:bg-gold after:opacity-0 hover:after:opacity-60 focus-visible:after:opacity-100 focus-visible:outline-none" />
+      )}
       <div className="flex items-center px-2">
         <Wordmark size={32} />
         {onCollapse && (
