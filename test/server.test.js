@@ -866,3 +866,51 @@ test('index.html is never cached, so a reload picks up a new build', async () =>
     assert.equal(res.headers.get('cache-control'), 'no-store');
   } finally { await s.close(); }
 });
+
+test('commands, MCP servers and hooks: create, list, edit and delete from the Settings API', async () => {
+  const home = process.env.HIERIES_CONFIG_DIR;
+  // Commands
+  let r = await json('/api/commands', { method: 'POST', body: { name: 'git:ship', description: 'Ship it', body: 'Ship $ARGUMENTS', scope: 'project' } });
+  assert.equal(r.status, 201);
+  assert.ok(fs.existsSync(path.join(project, '.hierieschat', 'commands', 'git', 'ship.md')));
+  assert.equal((await json('/api/commands', { method: 'POST', body: { name: 'git:ship', body: 'x', scope: 'project' } })).status, 409);
+  assert.equal((await json('/api/commands', { method: 'POST', body: { name: '../evil', body: 'x' } })).status, 400);
+  r = await json('/api/commands/git%3Aship');
+  assert.equal(r.body.command.description, 'Ship it');
+  assert.equal(r.body.command.scope, 'project');
+  assert.equal((await json('/api/commands/git%3Aship', { method: 'PUT', body: { description: 'Ship v2', body: 'Go' } })).status, 200);
+  assert.equal((await json('/api/commands/git%3Aship')).body.command.body.trim(), 'Go');
+  assert.equal((await json('/api/commands/git%3Aship', { method: 'DELETE' })).status, 200);
+  assert.equal(fs.existsSync(path.join(project, '.hierieschat', 'commands', 'git')), false, 'empty namespace folder is removed');
+  assert.equal((await json('/api/commands/git%3Aship')).status, 404);
+
+  // MCP servers: env values stay masked, and sending the mask back keeps the saved value
+  r = await json('/api/mcp', { method: 'POST', body: { name: 'files', scope: 'user', command: 'npx', args: ['-y', 'srv'], env: { TOKEN: 'secret-1234' } } });
+  assert.equal(r.status, 201);
+  assert.equal((await json('/api/mcp', { method: 'POST', body: { name: 'bad-name', command: 'x' } })).status, 400);
+  assert.equal((await json('/api/mcp', { method: 'POST', body: { name: 'files', command: 'npx' } })).status, 409);
+  r = await json('/api/mcp');
+  const files = r.body.servers.find((x) => x.name === 'files');
+  assert.equal(files.env.TOKEN, '••••1234');
+  assert.ok(!JSON.stringify(r.body).includes('secret-1234'));
+  await json('/api/mcp/files', { method: 'PUT', body: { scope: 'user', command: 'node', args: [], env: { TOKEN: '••••1234', MORE: 'v' } } });
+  const saved = JSON.parse(fs.readFileSync(path.join(home, 'mcp.json'), 'utf8')).mcpServers.files;
+  assert.deepEqual([saved.command, saved.env.TOKEN, saved.env.MORE], ['node', 'secret-1234', 'v']);
+  assert.equal((await json('/api/mcp/files?scope=user', { method: 'DELETE' })).status, 200);
+  assert.equal((await json('/api/mcp')).body.servers.length, 0);
+
+  // Hooks
+  r = await json('/api/hooks', { method: 'POST', body: { event: 'PostToolUse', matcher: 'write_file|edit_file', command: 'echo hi', scope: 'project' } });
+  assert.equal(r.status, 201);
+  assert.equal((await json('/api/hooks', { method: 'POST', body: { event: 'Nope', command: 'x' } })).status, 400);
+  assert.equal((await json('/api/hooks', { method: 'POST', body: { event: 'Stop', command: 'x', matcher: '(' } })).status, 400);
+  let list = (await json('/api/hooks')).body.hooks;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, 'project:PostToolUse:0');
+  assert.equal((await json('/api/hooks/project%3APostToolUse%3A0', { method: 'PUT', body: { matcher: '', command: 'echo bye', timeout: 5 } })).status, 200);
+  const s = JSON.parse(fs.readFileSync(path.join(project, '.hierieschat', 'settings.json'), 'utf8'));
+  assert.deepEqual(s.hooks.PostToolUse, [{ command: 'echo bye', timeout: 5 }]);
+  assert.equal((await json('/api/hooks/project%3APostToolUse%3A0', { method: 'DELETE' })).status, 200);
+  assert.equal((await json('/api/hooks')).body.hooks.length, 0);
+  assert.equal((await json('/api/hooks/claude%3AStop%3A0', { method: 'DELETE' })).status, 400);
+});

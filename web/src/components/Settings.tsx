@@ -9,10 +9,11 @@ import { api, ApiError, type ModelGroup, type ProviderInfo, type SkillInfo, type
 import { modelLabel } from './ModelPicker';
 import { CYCLE, ModeSlider } from './ModePill';
 import { RankIcon } from './Agents';
+import { CommandsTab, HooksTab, McpTab } from './ManageTabs';
 
-type Tab = 'models' | 'permissions' | 'agents' | 'skills' | 'appearance';
+type Tab = 'models' | 'permissions' | 'agents' | 'skills' | 'commands' | 'mcp' | 'hooks' | 'appearance';
 const TABS: { id: Tab; label: string }[] = [
-  { id: 'models', label: 'Models & providers' }, { id: 'permissions', label: 'Permissions & thinking' }, { id: 'agents', label: 'Cavalry & Infantry' }, { id: 'skills', label: 'Skills' }, { id: 'appearance', label: 'Appearance' },
+  { id: 'models', label: 'Models & providers' }, { id: 'permissions', label: 'Permissions & thinking' }, { id: 'agents', label: 'Cavalry & Infantry' }, { id: 'skills', label: 'Skills' }, { id: 'commands', label: 'Commands' }, { id: 'mcp', label: 'MCP servers' }, { id: 'hooks', label: 'Hooks' }, { id: 'appearance', label: 'Appearance' },
 ];
 
 export function SettingsPage({ sessionId, onKeysChanged, onShortcuts }: { sessionId: string | null; onKeysChanged: () => void; onShortcuts?: () => void }) {
@@ -28,7 +29,7 @@ export function SettingsPage({ sessionId, onKeysChanged, onShortcuts }: { sessio
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[1040px] px-10 py-10">
         <h1 className="font-display text-[30px] font-semibold tracking-tight">Settings</h1>
-        <p className="mt-1 text-[15px] text-muted">Your defaults, provider keys and web search keys. They apply to HieriesCode and to h-chat in the terminal.</p>
+        <p className="mt-1 text-[15px] text-muted">Your defaults, provider keys, skills, commands, MCP servers and hooks. They apply to HieriesCode and to h-chat in the terminal.</p>
         <div className="mt-8 flex gap-10">
           <nav aria-label="Settings sections" className="w-[220px] shrink-0">
             <ul className="space-y-1">
@@ -51,6 +52,9 @@ export function SettingsPage({ sessionId, onKeysChanged, onShortcuts }: { sessio
             {tab === 'permissions' && settings && <PermissionsTab settings={settings} save={save} />}
             {tab === 'agents' && <AgentsTab sessionId={sessionId} />}
             {tab === 'skills' && <SkillsTab sessionId={sessionId} />}
+            {tab === 'commands' && <CommandsTab sessionId={sessionId} />}
+            {tab === 'mcp' && <McpTab sessionId={sessionId} />}
+            {tab === 'hooks' && <HooksTab sessionId={sessionId} />}
             {tab === 'appearance' && <AppearanceTab />}
             {settings && <p className="mt-8 text-[12px] text-faint">Saved in <span className="font-mono">{settings.file}</span></p>}
           </div>

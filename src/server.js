@@ -26,7 +26,8 @@ import { compactHistory, currentTokens, estimateTokens, FALLBACK_CONTEXT_WINDOW,
 import { listTurns, undoFrom, conflictsFrom, checkpoints } from './checkpoint.js';
 import { askAside } from './btw.js';
 import { checkForUpdate, installedState, performUpdate } from './update.js';
-import { HOME, USER_SETTINGS } from './config.js';
+import { HOME, USER_SETTINGS, projectDir } from './config.js';
+import { HOOK_EVENTS } from './hooks.js';
 import { listSessions, loadSession, findSession, listProjects, saveSession, renameSession, deleteSession } from './sessions.js';
 import { getProviders, pinnedContextWindow } from './providers.js';
 import { verifyKey, modelsFor, effortFields, requestsLastMinute, isAbort } from './api.js';
@@ -38,7 +39,9 @@ import { MODES } from './permissions.js';
 import { listAgents, stopAgent, DEFAULTS as FORCE_DEFAULTS } from './forces.js';
 import { loadAgentTypes, agentDirs } from './agents.js';
 import { loadSkills, writeSkillFile, isEditableScope } from './skills.js';
-import { parseFrontmatter } from './commands.js';
+import * as manage from './manage.js';
+import { loadMcpConfigs, stopMcp } from './mcp.js';
+import { parseFrontmatter, loadCustomCommands } from './commands.js';
 import { queueState, onQueueChange } from './ratelimit.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -413,6 +416,17 @@ export async function startServer(opts = {}) {
   /** Re-read skills from disk for every open session (after a skill is created, edited or deleted). */
   function refreshSkills() {
     for (const e of open.values()) e.session.skills = loadSkills(e.session.cwd, e.session.settings);
+  }
+
+  /** After a command, MCP server or hook changes on disk: every open session picks it up (idle ones restart their MCP servers). */
+  function refreshManaged() {
+    for (const e of open.values()) {
+      const s = e.session;
+      s.commands = loadCustomCommands(s.cwd, s.settings);
+      s.settings = { ...s.settings, hooks: settings(s.cwd).hooks };
+      s.mcp = loadMcpConfigs(s.cwd);
+      if (!e.running) stopMcp(s); // reconnect with the new list on next use
+    }
   }
 
   /** Rebuild every open session's providers after a key changes, keeping its model. */
@@ -806,6 +820,43 @@ export async function startServer(opts = {}) {
       return send(res, 200, { current: s?.modelSpec ?? null, groups });
     }
 
+    if (m === 'GET' && parts[0] === 'custom-commands') {
+      const id = url.searchParams.get('session');
+      const s = id ? entryFor(id).session : null;
+      return send(res, 200, { commands: manage.listCommands(s?.cwd ?? cwd, s?.settings ?? settings()) });
+    }
+
+    if (parts[0] === 'commands' && (parts.length > 1 || m === 'POST')) {
+      const id = url.searchParams.get('session');
+      const s = id ? entryFor(id).session : null;
+      const dir = s?.cwd ?? cwd;
+      const set = s?.settings ?? settings();
+      if (parts.length === 1) { const r = manage.createCommand(dir, body ?? {}); refreshManaged(); return send(res, 201, { command: { name: r.name, scope: r.scope } }); }
+      const name = decodeURIComponent(parts[1]);
+      if (m === 'GET') return send(res, 200, { command: manage.getCommand(dir, set, name) });
+      if (m === 'PUT') { manage.updateCommand(dir, set, name, body ?? {}); refreshManaged(); return send(res, 200, { ok: true }); }
+      if (m === 'DELETE') { manage.deleteCommand(dir, set, name); refreshManaged(); return send(res, 200, { ok: true }); }
+    }
+
+    if (parts[0] === 'mcp') {
+      const id = url.searchParams.get('session');
+      const s = id ? entryFor(id).session : null;
+      const dir = s?.cwd ?? cwd;
+      if (parts.length === 1 && m === 'GET') return send(res, 200, { servers: manage.listMcp(dir, s), files: { user: shortPath(path.join(HOME, 'mcp.json')), project: shortPath(path.join(dir, '.mcp.json')) } });
+      if (parts.length === 1 && m === 'POST') { const r = manage.saveMcp(dir, body ?? {}, { create: true }); refreshManaged(); return send(res, 201, { server: { name: r.name, scope: r.scope } }); }
+      if (parts.length === 2 && m === 'PUT') { const r = manage.saveMcp(dir, { ...(body ?? {}), name: decodeURIComponent(parts[1]) }, { create: false }); refreshManaged(); return send(res, 200, { server: { name: r.name, scope: r.scope } }); }
+      if (parts.length === 2 && m === 'DELETE') { manage.deleteMcp(dir, url.searchParams.get('scope'), decodeURIComponent(parts[1])); refreshManaged(); return send(res, 200, { ok: true }); }
+    }
+
+    if (parts[0] === 'hooks') {
+      const id = url.searchParams.get('session');
+      const dir = id ? entryFor(id).session.cwd : cwd;
+      if (parts.length === 1 && m === 'GET') return send(res, 200, { hooks: manage.listHooks(dir), events: HOOK_EVENTS, files: { user: shortPath(USER_SETTINGS), project: shortPath(path.join(projectDir(dir), 'settings.json')) } });
+      if (parts.length === 1 && m === 'POST') { const r = manage.createHook(dir, body ?? {}); refreshManaged(); return send(res, 201, { hook: { id: r.id, scope: r.scope } }); }
+      if (parts.length === 2 && m === 'PUT') { manage.updateHook(dir, decodeURIComponent(parts[1]), body ?? {}); refreshManaged(); return send(res, 200, { ok: true }); }
+      if (parts.length === 2 && m === 'DELETE') { manage.deleteHook(dir, decodeURIComponent(parts[1])); refreshManaged(); return send(res, 200, { ok: true }); }
+    }
+
     if (m === 'GET' && parts[0] === 'commands') {
       const id = url.searchParams.get('session');
       const s = id ? entryFor(id).session : createSession({ cwd, settings: settings() });
@@ -919,7 +970,7 @@ export async function startServer(opts = {}) {
         serveStatic(req, res, url);
       }
     } catch (e) {
-      const status = e instanceof HttpError ? e.status : 500;
+      const status = e instanceof HttpError || e instanceof manage.ManageError ? e.status : 500;
       if (status === 500) log(`error: ${req.method} ${url?.pathname ?? ''}: ${e?.message ?? e}`);
       if (!res.headersSent) send(res, status, { error: e?.message ?? 'Server error.' });
       else res.end();
