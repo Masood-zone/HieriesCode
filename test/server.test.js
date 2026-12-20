@@ -780,6 +780,7 @@ test('ask_user: { cancelled: true } dismisses the questions', async () => {
   const rest = collect(s.id, (e) => e.type === 'turn_end');
   assert.equal((await api(`/api/sessions/${s.id}/answer`, { method: 'POST', body: { id: req.id, cancelled: true } })).status, 200);
   assert.match(JSON.stringify(await rest), /dismissed/);
+});
 
 // ── Updates ────────────────────────────────────────────────────────────────
 const { fakeRepo } = await import('./helpers-update.js');
