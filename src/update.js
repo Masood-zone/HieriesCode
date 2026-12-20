@@ -5,13 +5,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { c } from './ui.js';
 
 // npm commands run from the home folder: in the install folder npm would apply the package's own
 // devEngines (pnpm only) and refuse to run.
 const NPM_CWD = os.homedir();
-const run = (cmd, cwd) => spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', windowsHide: true });
 const pkg = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { return {}; } };
 const version = (dir) => pkg(dir).version ?? '?';
 const newer = (a, b) => {
@@ -20,47 +19,112 @@ const newer = (a, b) => {
   return false;
 };
 
-export function selfUpdate(installDir) {
-  const before = version(installDir);
-  console.log(`HieriesChat CLI ${before}`);
-  console.log(c.grey(`Installed in ${installDir}\n`));
+/** Run a shell command without blocking the event loop. Resolves { status, stdout, stderr } (status null on timeout / spawn error). */
+function runFull(cmd, cwd, ms = 600_000) {
+  return new Promise((resolve) => {
+    let child;
+    try { child = spawn(cmd, { cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (e) { return resolve({ status: null, stdout: '', stderr: String(e?.message ?? e) }); }
+    let stdout = '', stderr = '';
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, ms);
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('error', (e) => { clearTimeout(timer); resolve({ status: null, stdout, stderr: stderr || String(e.message) }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ status: code, stdout, stderr }); });
+  });
+}
+
+const NETWORK_RE = /could not resolve host|unable to access|network|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|getaddrinfo|timed out/i;
+const lastLines = (t, n = 6) => String(t ?? '').trim().split('\n').slice(-n).join('\n').trim();
+
+/**
+ * Update HieriesChat in place and report what happened, without printing or exiting.
+ *   git checkout: git pull --ff-only, reinstall dependencies, rebuild the web app if it was built.
+ *   otherwise:    npm install -g <name>@latest when the package is on npm.
+ * Resolves { ok, mode, from, to, changed, error?, code?, hint?, warnings[] }.
+ * code: 'dirty' | 'git' | 'install' | 'network' | 'unsupported' | 'busy'.
+ */
+let updating = null;
+export function performUpdate(installDir, { onStep = () => {} } = {}) {
+  if (updating) return updating;
+  updating = doUpdate(installDir, onStep).finally(() => { updating = null; });
+  return updating;
+}
+
+async function doUpdate(installDir, step) {
+  const from = version(installDir);
+  const warnings = [];
+  const fail = (code, error, hint, mode) => ({ ok: false, mode, from, to: version(installDir), changed: false, code, error, hint, warnings });
+  const done = (mode, changed) => ({ ok: true, mode, from, to: version(installDir), changed, warnings });
 
   if (fs.existsSync(path.join(installDir, '.git'))) {
-    console.log('Checking for updates with git…');
-    const dirty = run('git status --porcelain --untracked-files=no', installDir).stdout.trim();
-    if (dirty) {
-      console.log(c.red('You have uncommitted changes in the install folder. Commit or stash them, then run "h-chat update" again.'));
-      return 1;
+    step('Checking for updates with git…');
+    const dirty = (await runFull('git status --porcelain --untracked-files=no', installDir, 30_000)).stdout.trim();
+    if (dirty) return fail('dirty', 'You have uncommitted changes in the install folder. Commit or stash them, then update again.', 'git stash && h-chat update', 'git');
+    const pull = await runFull('git pull --ff-only', installDir, 120_000);
+    if (pull.status !== 0) {
+      const msg = pull.stderr.trim() || 'git pull failed.';
+      return fail(NETWORK_RE.test(msg) ? 'network' : 'git', msg, 'cd ' + installDir + ' && git pull --ff-only', 'git');
     }
-    const pull = run('git pull --ff-only', installDir);
-    process.stdout.write(pull.stdout);
-    if (pull.status !== 0) { console.log(c.red(pull.stderr.trim() || 'git pull failed.')); return 1; }
-    if (/Already up to date/i.test(pull.stdout)) { console.log(c.green('You already have the latest version.')); return 0; }
+    if (/Already up to date/i.test(pull.stdout)) return done('git', false);
     const pm = fs.existsSync(path.join(installDir, 'pnpm-lock.yaml')) ? 'pnpm install' : 'npm install';
-    console.log(`Installing dependencies (${pm})…`);
-    const inst = run(pm, installDir);
-    if (inst.status !== 0) { console.log(c.red(inst.stderr.trim() || `${pm} failed.`)); return 1; }
-    console.log(c.green(`Updated ${before} → ${version(installDir)}.`));
-    return 0;
+    step(`Installing dependencies (${pm})…`);
+    const inst = await runFull(pm, installDir);
+    if (inst.status !== 0) {
+      const msg = lastLines(inst.stderr) || `${pm} failed.`;
+      return fail(NETWORK_RE.test(msg) ? 'network' : 'install', msg, `cd ${installDir} && ${pm}`, 'git');
+    }
+    // The web app (web/dist) is a build output, not committed: rebuild it when this checkout has one.
+    const webDir = path.join(installDir, 'web');
+    if (fs.existsSync(path.join(webDir, 'package.json')) && fs.existsSync(path.join(webDir, 'dist'))) {
+      const wpm = fs.existsSync(path.join(webDir, 'pnpm-lock.yaml')) ? 'pnpm' : 'npm';
+      step('Rebuilding the web app…');
+      const wi = await runFull(`${wpm} install`, webDir);
+      const wb = wi.status === 0 ? await runFull(`${wpm} run build`, webDir) : wi;
+      if (wb.status !== 0) warnings.push(`The web app could not be rebuilt (${lastLines(wb.stderr, 2) || 'build failed'}). Run: cd ${webDir} && ${wpm} install && ${wpm} run build`);
+    } else if (fs.existsSync(path.join(webDir, 'package.json'))) {
+      warnings.push(`The web app is not built in this checkout. To use h-chat web, run: cd ${webDir} && pnpm install && pnpm build`);
+    }
+    return done('git', true);
   }
 
   const name = pkg(installDir).name || 'hierieschat-cli';
-  const view = run(`npm view ${name} version`, NPM_CWD);
+  step('Checking npm for a newer version…');
+  const view = await runFull(`npm view ${name} version`, NPM_CWD, 30_000);
   const latest = view.status === 0 ? view.stdout.trim() : null;
   if (latest) {
-    if (!newer(latest, before)) { console.log(c.green(`You already have the latest version (${before}).`)); return 0; }
-    console.log(`Updating ${before} → ${latest} with npm…`);
-    const inst = run(`npm install -g ${name}@latest`, NPM_CWD);
-    process.stdout.write(inst.stdout);
-    if (inst.status !== 0) { console.log(c.red(inst.stderr.trim() || 'npm install failed.')); return 1; }
-    console.log(c.green(`Updated to ${latest}.`));
-    return 0;
+    if (!newer(latest, from)) return done('npm', false);
+    step(`Updating ${from} → ${latest} with npm…`);
+    const inst = await runFull(`npm install -g ${name}@latest`, NPM_CWD);
+    if (inst.status !== 0) {
+      const msg = lastLines(inst.stderr) || 'npm install failed.';
+      return fail(NETWORK_RE.test(msg) ? 'network' : 'install', msg, `npm install -g ${name}@latest`, 'npm');
+    }
+    // npm replaced the files on disk: report the version it installed, not the one this process loaded.
+    return { ...done('npm', true), to: version(installDir) === from ? latest : version(installDir) };
   }
+  const offline = NETWORK_RE.test(view.stderr);
+  return fail(offline ? 'network' : 'unsupported',
+    offline ? 'Could not reach npm to look for a new version. Check your network connection.' : 'Self-update needs the install folder in git, or the package published on npm.',
+    `npm install -g ${name}@latest`, 'npm');
+}
 
-  console.log(c.light('Self-update needs one of these:'));
-  console.log('  • Keep the install folder in git (git init, then push it to a remote such as GitHub). "h-chat update" will then pull new commits.');
-  console.log('  • Or publish the package to npm (name from package.json); "h-chat update" will then install the newest version.');
-  return 1;
+/** `h-chat update`: performUpdate with console output. Resolves the exit code. */
+export async function selfUpdate(installDir) {
+  console.log(`HieriesChat CLI ${version(installDir)}`);
+  console.log(c.grey(`Installed in ${installDir}\n`));
+  const r = await performUpdate(installDir, { onStep: (m) => console.log(m) });
+  for (const w of r.warnings) console.log(c.light(w));
+  if (!r.ok) {
+    if (r.code === 'unsupported') {
+      console.log(c.light('Self-update needs one of these:'));
+      console.log('  • Keep the install folder in git (git init, then push it to a remote such as GitHub). "h-chat update" will then pull new commits.');
+      console.log('  • Or publish the package to npm (name from package.json); "h-chat update" will then install the newest version.');
+    } else console.log(c.red(r.error));
+    return 1;
+  }
+  console.log(c.green(r.changed ? `Updated ${r.from} → ${r.to}.` : `You already have the latest version (${r.from}).`));
+  return 0;
 }
 
 // ── Update notices in the interactive UI ────────────────────────────────────

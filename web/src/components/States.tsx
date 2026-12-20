@@ -1,6 +1,7 @@
 // States (10, 20c–f): retry countdown, lost connection, update available, no key for this model,
 // an empty project folder.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type React from 'react';
 import { Clock, FolderOpen, KeyRound, WifiOff, X } from 'lucide-react';
 import { api } from '../api';
 
@@ -46,17 +47,102 @@ export function NoKeyBanner({ provider, model, onSettings, onModel }: { provider
   );
 }
 
-/** Update toast (10f): checked once per page load. The web app can't restart h-chat, so it says how. */
+declare const __APP_VERSION__: string | undefined;
+const BUILD_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : null;
+
+type UpdateState =
+  | { s: 'idle' }
+  | { s: 'available'; version: string }
+  | { s: 'updating' }
+  | { s: 'restarting'; to: string; waiting: boolean }
+  | { s: 'manual'; to: string }
+  | { s: 'ready'; to: string }
+  | { s: 'stale'; running: string }
+  | { s: 'error'; message: string; hint?: string };
+
+const FALLBACK = 'h-chat update';
+const POLL_MS = 1500;
+const POLL_GIVE_UP_MS = 3 * 60_000;
+
+/**
+ * Update toast: "Update available" → Update now → progress → "Updated to vY. Restarting…" → the server
+ * comes back → "Updated to vY" with Reload. Without the supervisor the server can't restart itself, so it says how.
+ */
 export function UpdateToast() {
-  const [version, setVersion] = useState<string | null | false>(false);
+  const [st, setSt] = useState<UpdateState>({ s: 'idle' });
   const [hidden, setHidden] = useState(false);
-  useEffect(() => { api.update().then((r) => { if (r.available) setVersion(r.version ?? ''); }).catch(() => {}); }, []);
-  if (version === false || version === null || hidden) return null;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  useEffect(() => {
+    api.update().then((r) => {
+      if (BUILD_VERSION && r.running && r.running !== BUILD_VERSION) setSt({ s: 'stale', running: r.running });
+      else if (r.available) setSt({ s: 'available', version: r.version ?? '' });
+    }).catch(() => {});
+  }, []);
+
+  const pollUntil = (to: string, waiting: boolean) => {
+    const started = Date.now();
+    setSt({ s: 'restarting', to, waiting });
+    const tick = async () => {
+      let r: Awaited<ReturnType<typeof api.update>> | null = null;
+      try { r = await api.update(false); } catch { /* the server is restarting */ }
+      if (r && r.running === to) return setSt({ s: 'ready', to });
+      if (Date.now() - started > POLL_GIVE_UP_MS) {
+        return setSt({ s: 'error', message: `The server did not come back after updating to v${to}.`, hint: 'Stop h-chat web and start it again.' });
+      }
+      if (r) setSt({ s: 'restarting', to, waiting: r.restartPending });
+      timer.current = setTimeout(tick, POLL_MS);
+    };
+    timer.current = setTimeout(tick, POLL_MS);
+  };
+
+  const run = async () => {
+    setSt({ s: 'updating' });
+    try {
+      const r = await api.runUpdate();
+      if (!r.ok) return setSt({ s: 'error', message: r.error ?? 'The update failed.', hint: r.hint });
+      if (!r.changed) return setHidden(true);
+      if (!r.restartable) return setSt({ s: 'manual', to: r.to });
+      pollUntil(r.to, r.turnsRunning);
+    } catch (e) {
+      setSt({ s: 'error', message: e instanceof Error ? e.message : 'The update failed.', hint: FALLBACK });
+    }
+  };
+
+  if (st.s === 'idle' || hidden) return null;
+  const mono = (t: string) => <span className="font-mono text-gold-text">{t}</span>;
+  const btn = 'rounded-control bg-primary px-3 py-1.5 font-medium text-on-primary disabled:opacity-60';
+  let body: React.ReactNode;
+  switch (st.s) {
+    case 'available':
+      body = <><span>Update available{st.version ? <> · v{st.version}</> : null}</span><button type="button" className={btn} onClick={run}>Update now</button></>;
+      break;
+    case 'updating':
+      body = <span>Updating… this can take a minute. Keep this page open.</span>;
+      break;
+    case 'restarting':
+      body = <span>Updated to v{st.to}. {st.waiting ? 'Restarting when running replies finish…' : 'Restarting…'}</span>;
+      break;
+    case 'manual':
+      body = <span>Updated to v{st.to}. Stop {mono('h-chat web')} (Ctrl+C) and start it again to use it.</span>;
+      break;
+    case 'ready':
+      body = <><span>Updated to v{st.to}</span><button type="button" className={btn} onClick={() => window.location.reload()}>Reload</button></>;
+      break;
+    case 'stale':
+      body = <><span>A newer version (v{st.running}) is running</span><button type="button" className={btn} onClick={() => window.location.reload()}>Reload</button></>;
+      break;
+    case 'error':
+      body = <span className="text-danger">{st.message}{' '}<span className="text-text">{st.hint ? <>Or run {mono(st.hint)} in a terminal, then restart {mono('h-chat web')}.</> : null}</span></span>;
+      break;
+  }
   return (
-    <div role="status" className="fixed right-6 bottom-6 z-50 flex items-center gap-3 rounded-card border border-border bg-surface px-4 py-3 text-[14px] shadow-composer">
-      <span className="h-2 w-2 rounded-full bg-gold-text" />
-      <span>Update available · run <span className="font-mono text-gold-text">h-chat update</span>, then restart <span className="font-mono">h-chat web</span></span>
-      <button type="button" aria-label="Dismiss" onClick={() => setHidden(true)} className="rounded-control p-1 text-muted hover:text-text"><X size={14} /></button>
+    <div role="status" className="fixed right-6 bottom-6 z-50 flex max-w-[34rem] items-center gap-3 rounded-card border border-border bg-surface px-4 py-3 text-[14px] shadow-composer">
+      <span className={`h-2 w-2 shrink-0 rounded-full ${st.s === 'error' ? 'bg-danger' : 'bg-gold-text'}`} />
+      {body}
+      {st.s !== 'updating' && st.s !== 'restarting' && (
+        <button type="button" aria-label="Dismiss" onClick={() => setHidden(true)} className="rounded-control p-1 text-muted hover:text-text"><X size={14} /></button>
+      )}
     </div>
   );
 }
