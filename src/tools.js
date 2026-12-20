@@ -112,6 +112,26 @@ export const toolSchemas = [
     'if they ask for changes, revise the plan and call it again. Do not ask for approval in plain text instead.', {
     plan: { type: 'string', description: 'The plan in Markdown: a short title (# heading), the goal, the files to change and how, the steps in order, and how you will verify the result. Concise.' },
   }, ['plan']),
+  fn('ask_user', 'Ask the user 1-4 multiple-choice questions and WAIT for their answers. Use it whenever a real choice or missing requirement blocks you (which approach, which library, what scope), instead of asking in plain text or guessing. ' +
+    'Each question has a short header (max 12 chars), 2-4 options with a label and optional description, and multiSelect for choices that can combine. The user can always type their own answer, so never add an "Other" option yourself. Put your recommended option first. Do not use it for yes/no approval of a plan (use exit_plan_mode) or for things you can find out yourself.', {
+    questions: {
+      type: 'array', minItems: 1, maxItems: 4,
+      description: '1-4 questions.',
+      items: {
+        type: 'object',
+        properties: {
+          question: { type: 'string', description: 'The full question, ending with a question mark.' },
+          header: { type: 'string', description: 'A very short label, max 12 characters (e.g. "Library").' },
+          multiSelect: { type: 'boolean', description: 'true if several options may be chosen.' },
+          options: {
+            type: 'array', minItems: 2, maxItems: 4,
+            items: { type: 'object', properties: { label: { type: 'string', description: 'Short choice text (1-5 words).' }, description: { type: 'string', description: 'What this choice means or implies.' } }, required: ['label'] },
+          },
+        },
+        required: ['question', 'header', 'multiSelect', 'options'],
+      },
+    },
+  }, ['questions']),
 ];
 
 /** Tools that only work in one permission mode. They are always offered (a tool list that never
@@ -749,6 +769,17 @@ const impl = {
     return { summary: `Loaded skill ${skill.name} (${skill.scope})`, result: renderSkill(skill) };
   },
 
+  async ask_user({ questions: raw }, ctx) {
+    const questions = cleanQuestions(raw);
+    if (!ctx.request && !ctx.askQuestions) return { summary: 'Cannot ask (non-interactive)', result: ASK_NONINTERACTIVE, isError: true };
+    const a = ctx.request ? await ctx.request(questionRequest(questions)) : await ctx.askQuestions(questions);
+    if (!a || a.cancelled || !Array.isArray(a.answers)) {
+      return { summary: 'Questions dismissed', result: 'The user dismissed the questions without answering. Continue with your best judgment (state the assumption you make), or stop and say what you need.' };
+    }
+    const text = answerText(questions, a.answers);
+    return { summary: `Asked ${questions.length} question${questions.length === 1 ? '' : 's'}`, result: text };
+  },
+
   async exit_plan_mode({ plan }, ctx) {
     const text = String(plan ?? '').trim();
     if (!text) throw new ToolError('Give the plan as Markdown in the "plan" argument.');
@@ -796,6 +827,42 @@ const impl = {
     return keepPlanning(feedback);
   },
 };
+
+const ASK_NONINTERACTIVE = 'You cannot ask the user questions here (HieriesChat is running non-interactively). Do not try again: pick the most reasonable option, state your assumption in your reply, and continue.';
+
+/** Validate and clamp the model's questions; throws a ToolError the model can fix. */
+function cleanQuestions(raw) {
+  if (!Array.isArray(raw) || !raw.length) throw new ToolError('Give 1-4 questions in the "questions" argument.');
+  return raw.slice(0, 4).map((q, i) => {
+    const question = String(q?.question ?? '').trim();
+    if (!question) throw new ToolError(`Question ${i + 1} has no text.`);
+    const seen = new Set();
+    const options = (Array.isArray(q?.options) ? q.options : []).map((o) => {
+      const label = String(typeof o === 'string' ? o : o?.label ?? '').trim();
+      const description = typeof o === 'object' && o?.description ? String(o.description).trim() : '';
+      return description ? { label, description } : { label };
+    }).filter((o) => o.label && !seen.has(o.label.toLowerCase()) && seen.add(o.label.toLowerCase())).slice(0, 4);
+    if (options.length < 2) throw new ToolError(`Question ${i + 1} needs 2-4 distinct options (the user can always type their own answer).`);
+    const header = String(q?.header ?? '').trim().slice(0, 12) || `Q${i + 1}`;
+    return { question, header, multiSelect: q?.multiSelect === true, options };
+  });
+}
+
+function answerText(questions, answers) {
+  const lines = questions.map((q, i) => {
+    const a = answers?.[i] ?? {};
+    const picked = (Array.isArray(a.selected) ? a.selected : []).map(String).filter(Boolean);
+    const other = typeof a.other === 'string' && a.other.trim() ? a.other.trim() : null;
+    const parts = q.multiSelect ? [...picked, ...(other ? [other] : [])] : [other ?? picked[0]].filter(Boolean);
+    return `"${q.question}" = "${parts.length ? parts.join(', ') : '(no answer)'}"`;
+  });
+  return `The user answered:\n${lines.join('\n')}`;
+}
+
+/** The structured questions a front end answers with { answers: [{ selected: string[], other: string|null }] } or { cancelled: true }. */
+export function questionRequest(questions) {
+  return { type: 'question_request', id: requestId('ask'), questions };
+}
 
 /** The structured plan approval a front end answers with { id, choice: 'auto' | 'manual' | 'keep', feedback }. */
 export function planRequest(planMarkdown, file) {
@@ -975,7 +1042,7 @@ function runShell(command, cwd, signal) {
 export const LABELS = {
   read_file: 'Read', list_dir: 'List', search: 'Search', write_file: 'Write', append_file: 'Append', edit_file: 'Update',
   move_file: 'Move', run_command: 'Bash', web_fetch: 'Fetch', web_search: 'WebSearch', todo_write: 'Todos', use_skill: 'Skill',
-  exit_plan_mode: 'Plan', task: 'Task', send_cavalry: 'Cavalry', send_infantry: 'Infantry',
+  ask_user: 'Ask', exit_plan_mode: 'Plan', task: 'Task', send_cavalry: 'Cavalry', send_infantry: 'Infantry',
 };
 export function describeCall(name, args) {
   const label = LABELS[name] || name;

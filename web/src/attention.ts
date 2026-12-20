@@ -6,10 +6,11 @@ import { useEffect, useRef } from 'react';
 const PREF = 'hieries.notify';
 
 /** The tab title: "● title" while working, "Needs approval · title" while a card waits. */
-export function tabTitle({ title, running, waiting }: { title: string | null; running: boolean; waiting: 'approval' | 'plan' | null }): string {
+export function tabTitle({ title, running, waiting }: { title: string | null; running: boolean; waiting: 'approval' | 'plan' | 'question' | null }): string {
   const name = title && title !== 'New session' ? `${title} · HieriesCode` : 'HieriesCode';
   if (waiting === 'approval') return `Needs approval · ${name}`;
   if (waiting === 'plan') return `Plan ready · ${name}`;
+  if (waiting === 'question') return `Has a question · ${name}`;
   return running ? `● ${name}` : name;
 }
 
@@ -41,7 +42,7 @@ function notify(title: string, body: string) {
 
 /** Keep the tab title current, and notify when a reply ends or a card starts waiting while you're away. */
 export function useAttention({ title, running, waiting, waitingText }: {
-  title: string | null; running: boolean; waiting: 'approval' | 'plan' | null; waitingText?: string;
+  title: string | null; running: boolean; waiting: 'approval' | 'plan' | 'question' | null; waitingText?: string;
 }) {
   useEffect(() => { document.title = tabTitle({ title, running, waiting }); }, [title, running, waiting]);
   useEffect(() => () => { document.title = 'HieriesCode'; }, []);
@@ -51,7 +52,7 @@ export function useAttention({ title, running, waiting, waitingText }: {
     const was = prev.current;
     prev.current = { running, waiting };
     const name = title && title !== 'New session' ? title : 'HieriesCode';
-    if (waiting && waiting !== was.waiting) notify(waiting === 'plan' ? 'Plan ready for review' : 'HieriesCode needs your approval', waitingText || name);
+    if (waiting && waiting !== was.waiting) notify(waiting === 'plan' ? 'Plan ready for review' : waiting === 'question' ? 'HieriesCode has a question' : 'HieriesCode needs your approval', waitingText || name);
     else if (was.running && !running && !waiting) notify('HieriesCode finished', name);
   }, [running, waiting, title, waitingText]);
 }
