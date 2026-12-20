@@ -1,7 +1,7 @@
 // The sidebar (01, 02, 12): New session, the project picker, the project's sessions under
 // Today / Yesterday / Earlier. No account avatar.
 import { useEffect, useRef, useState } from 'react';
-import { Archive, Check, ChevronDown, ChevronRight, ChevronsUpDown, FolderOpen, FolderPlus, History, MessageSquare, Monitor, Moon, MoreHorizontal, Pencil, Plus, Search, Settings as SettingsIcon, Sun, Trash2, X } from 'lucide-react';
+import { Archive, Check, ChevronDown, ChevronRight, ChevronsUpDown, FolderOpen, FolderPlus, History, MessageSquare, Monitor, Moon, MoreHorizontal, Pencil, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings as SettingsIcon, Sun, Trash2, X } from 'lucide-react';
 import { api, type Project, type SavedSession } from '../api';
 import { getTheme, onThemeChange, setTheme, type Theme } from '../theme';
 import { DRAFTS_EVENT, draftSessions, type Draft } from '../drafts';
@@ -44,13 +44,15 @@ export function filterSessions<T extends { title: string | null }>(list: T[], qu
   return list.filter((s) => { const t = (s.title ?? '').toLowerCase(); return words.every((w) => t.includes(w)); });
 }
 
-export function Sidebar({ cwd, folderName, currentId, refreshKey, settingsOpen, overlay = false, searchKey = 0, onNew, onOpen, onProject, onSettings, onClose, onDeleted }: {
+export function Sidebar({ cwd, folderName, currentId, refreshKey, settingsOpen, overlay = false, searchKey = 0, onNew, onOpen, onProject, onSettings, onClose, onCollapse, onDeleted }: {
   cwd: string | null; folderName: string | null; currentId: string | null; refreshKey: number; settingsOpen: boolean;
   /** Shown over the page from the narrow window's rail (11). */
   overlay?: boolean;
   /** Bumped by Ctrl/Cmd+K: focus the search box. */
   searchKey?: number;
   onNew: () => void; onOpen: (id: string) => void; onProject: (cwd: string) => void; onSettings: () => void; onClose?: () => void;
+  /** Wide layout: hide the sidebar down to the icon rail (the button next to the logo). */
+  onCollapse?: () => void;
   /** A session was deleted (the page leaves it if it was open). */
   onDeleted?: (id: string) => void;
 }) {
@@ -100,7 +102,13 @@ export function Sidebar({ cwd, folderName, currentId, refreshKey, settingsOpen, 
   return (
     <aside className={`flex w-[264px] shrink-0 flex-col border-r border-border bg-sidebar px-4 py-5 ${overlay ? 'absolute inset-y-0 left-0 z-50 shadow-composer' : ''}`} aria-label="Sessions"
       onKeyDown={(e) => { if (overlay && e.key === 'Escape') { e.preventDefault(); onClose?.(); } }}>
-      <div className="px-2"><Wordmark size={32} /></div>
+      <div className="flex items-center px-2">
+        <Wordmark size={32} />
+        {onCollapse && (
+          <button type="button" onClick={onCollapse} aria-label="Hide sidebar" title={`Hide sidebar (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}B)`}
+            className="ml-auto rounded-control p-1.5 text-muted hover:bg-surface hover:text-text"><PanelLeftClose size={17} /></button>
+        )}
+      </div>
       <button type="button" onClick={onNew}
         className="mt-6 flex items-center justify-center gap-2 rounded-card bg-primary px-4 py-2.5 text-[15px] font-medium text-on-primary hover:opacity-95">
         <Plus size={16} />New session
@@ -326,11 +334,12 @@ export function OpenFolder({ onOpen, compact = true }: { onOpen: (cwd: string) =
 }
 
 /** The narrow window's icon rail (11): logo, New session, sessions, Settings. */
-export function Rail({ onNew, onSessions, onSettings, settingsOpen }: { onNew: () => void; onSessions: () => void; onSettings: () => void; settingsOpen: boolean }) {
+export function Rail({ onNew, onSessions, onSettings, settingsOpen, onExpand }: { onNew: () => void; onSessions: () => void; onSettings: () => void; settingsOpen: boolean; /** Wide layout with the sidebar hidden: bring it back. */ onExpand?: () => void }) {
   const btn = 'flex h-10 w-10 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-text';
   return (
     <nav aria-label="App" className="flex w-14 shrink-0 flex-col items-center gap-2 border-r border-border bg-sidebar py-4">
       <LogoMark size={28} title="HieriesCode" />
+      {onExpand && <button type="button" onClick={onExpand} aria-label="Show sidebar" title={`Show sidebar (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}B)`} className={`${btn} mt-1`}><PanelLeftOpen size={18} /></button>}
       <button type="button" onClick={onNew} aria-label="New session" title="New session" className={`${btn} mt-3 bg-gold-tint text-text`}><Plus size={18} /></button>
       <button type="button" onClick={onSessions} aria-label="Sessions" title="Sessions" className={btn}><MessageSquare size={18} /></button>
       <span className="flex-1" />

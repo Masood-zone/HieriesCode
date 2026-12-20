@@ -32,6 +32,8 @@ import { DisconnectedBanner, EmptyProject, NoKeyBanner, RetryBanner, UpdateToast
 interface Target extends SessionTarget { key: number }
 
 const NARROW = '(max-width: 1179px)';
+const SIDEBAR_KEY = 'hieries.sidebar.hidden';
+
 /** True while the window is narrower than 1180 px (screen 11's layout). */
 export function useNarrow(): boolean {
   return useSyncExternalStore(
@@ -60,6 +62,9 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
   const [panel, setPanel] = useState<PanelTab | null>(null);
   const [rewind, setRewind] = useState<'newest' | 'oldest' | null>(null);
   const [railOpen, setRailOpen] = useState(false);
+  // Wide layout: the sidebar can be hidden down to the icon rail. Kept in this browser.
+  const [sidebarHidden, setSidebarHidden] = useState(() => { try { return localStorage.getItem(SIDEBAR_KEY) === '1'; } catch { return false; } });
+  const hideSidebar = (v: boolean) => { setSidebarHidden(v); try { localStorage.setItem(SIDEBAR_KEY, v ? '1' : '0'); } catch { /* private mode */ } };
   const [editing, setEditing] = useState<{ index: number; text: string } | null>(null);
   const [editBusy, setEditBusy] = useState(false);
   const [searchKey, setSearchKey] = useState(0);
@@ -75,8 +80,13 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
       // Ctrl/Cmd+K: search the sidebar's sessions (opening the sidebar in the narrow layout).
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (narrow) setRailOpen(true);
+        if (narrow) setRailOpen(true); else if (sidebarHidden) hideSidebar(false);
         setSearchKey((k) => k + 1);
+      }
+      // Ctrl/Cmd+B: hide or show the sidebar.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        if (narrow) setRailOpen((v) => !v); else hideSidebar(!sidebarHidden);
       }
       // ? (outside a text box) or Ctrl/Cmd+/: the keyboard shortcut sheet.
       if ((e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !editable(document.activeElement)) || ((e.ctrlKey || e.metaKey) && e.key === '/')) {
@@ -86,7 +96,7 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [state.running, s.stop, narrow]);
+  }, [state.running, s.stop, narrow, sidebarHidden]);
 
   const needsKey = !!info?.provider && !info.provider.available;
   useEffect(() => { if (needsKey) api.providers().then((r) => setProviders(r.providers)).catch(() => setProviders([])); }, [needsKey]);
@@ -184,7 +194,9 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
       {narrow
         ? <><Rail onNew={newSession} onSessions={() => setRailOpen(!railOpen)} onSettings={showSettings} settingsOpen={view === 'settings'} />
             {railOpen && <><div className="absolute inset-0 z-40 bg-text/10" onClick={() => setRailOpen(false)} /><Sidebar {...sidebarProps} overlay onClose={() => setRailOpen(false)} /></>}</>
-        : <Sidebar {...sidebarProps} />}
+        : sidebarHidden
+          ? <Rail onNew={newSession} onSessions={() => hideSidebar(false)} onExpand={() => hideSidebar(false)} onSettings={showSettings} settingsOpen={view === 'settings'} />
+          : <Sidebar {...sidebarProps} onCollapse={() => hideSidebar(true)} />}
       <main className="relative flex min-w-0 flex-1 flex-col"
         onDragEnter={(e) => { if (!e.dataTransfer.types.includes('Files') || needsKey || view !== 'session') return; drag.current++; setDragging(true); }}
         onDragLeave={() => { drag.current = Math.max(0, drag.current - 1); if (!drag.current) setDragging(false); }}

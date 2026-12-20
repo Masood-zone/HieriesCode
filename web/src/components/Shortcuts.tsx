@@ -20,6 +20,7 @@ export const SHORTCUTS: { group: string; items: [keys: string[], what: string][]
   ] },
   { group: 'Anywhere', items: [
     [[MOD, 'K'], 'Search sessions'],
+    [[MOD, 'B'], 'Hide or show the sidebar'],
     [['?'], 'This list'],
     [['Esc'], 'Close a menu or dialog'],
   ] },

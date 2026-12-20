@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api, ApiError } from '../api';
-import { filterSessions, groupByDay, shortAgo, Sidebar } from './Sidebar';
+import { filterSessions, groupByDay, Rail, shortAgo, Sidebar } from './Sidebar';
 import { modelLabel } from './ModelPicker';
 import { FirstRun } from './FirstRun';
 
@@ -105,5 +105,23 @@ describe('sidebar search, rename and delete', () => {
     await screen.findByText('Explain this codebase');
     rerender(<Sidebar {...props} searchKey={1} />);
     expect(document.activeElement).toBe(screen.getByLabelText('Search sessions'));
+  });
+});
+
+describe('collapsing the sidebar', () => {
+  const props = { cwd: '/p', folderName: 'p', currentId: null, refreshKey: 0, settingsOpen: false, onNew: () => {}, onOpen: () => {}, onProject: () => {}, onSettings: () => {} };
+  it('shows a Hide button only when it can collapse, and the rail can bring it back', async () => {
+    vi.spyOn(api, 'listSessions').mockResolvedValue({ cwd: '/p', open: [], saved: [] });
+    const collapse = vi.fn();
+    const { rerender } = render(<Sidebar {...props} />);
+    expect(screen.queryByRole('button', { name: 'Hide sidebar' })).toBeNull();
+    rerender(<Sidebar {...props} onCollapse={collapse} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Hide sidebar' }));
+    expect(collapse).toHaveBeenCalled();
+    cleanup();
+    const expand = vi.fn();
+    render(<Rail onNew={() => {}} onSessions={() => {}} onSettings={() => {}} settingsOpen={false} onExpand={expand} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Show sidebar' }));
+    expect(expand).toHaveBeenCalled();
   });
 });
