@@ -781,7 +781,7 @@ export async function startServer(opts = {}) {
       const set = id ? entryFor(id).session.settings : settings();
       return send(res, 200, {
         types: [...loadAgentTypes(dir, set).values()].map((t) => ({ name: t.name, rank: t.rank, access: t.access ?? null, description: t.description, scope: t.scope, model: t.model ?? null, tools: t.tools ?? null, file: t.file ? shortPath(t.file) : null })),
-        folders: agentDirs(dir).map((d) => ({ scope: d.scope, dir: shortPath(d.dir) })),
+        folders: agentDirs(dir).filter((d) => d.scope !== 'bundled').map((d) => ({ scope: d.scope, dir: shortPath(d.dir) })),
         limits: { maxCavalry: Number(set.maxCavalry) || FORCE_DEFAULTS.maxCavalry, maxInfantry: Number(set.maxInfantry) || FORCE_DEFAULTS.maxInfantry, maxAgentsPerTurn: Number(set.maxAgentsPerTurn) || FORCE_DEFAULTS.maxAgentsPerTurn },
       });
     }

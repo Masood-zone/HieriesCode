@@ -612,9 +612,9 @@ test('Claude-style .claude/agents are loaded: tools mapped, write access inferre
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hchat-claude-agents-'));
   const claudeDir = path.join(dir, '.claude', 'agents');
   fs.mkdirSync(claudeDir, { recursive: true });
-  fs.writeFileSync(path.join(claudeDir, 'computer-vision-engineer.md'), [
+  fs.writeFileSync(path.join(claudeDir, 'claude-cv-engineer.md'), [
     '---',
-    'name: computer-vision-engineer',
+    'name: claude-cv-engineer',
     'description: ' + 'A very long description. '.repeat(40),
     'tools: Read, Write, Edit, Bash, Glob, Grep',
     'model: sonnet',
@@ -631,10 +631,10 @@ test('Claude-style .claude/agents are loaded: tools mapped, write access inferre
   ].join('\n'));
 
   const types = loadAgentTypes(dir, { agents: { readClaudeDirs: false } });
-  assert.ok(!types.has('computer-vision-engineer'), 'off with readClaudeDirs: false');
+  assert.ok(!types.has('claude-cv-engineer'), 'off with readClaudeDirs: false');
 
   const on = loadAgentTypes(dir);
-  const cv = on.get('computer-vision-engineer');
+  const cv = on.get('claude-cv-engineer');
   assert.ok(cv, 'Claude-style agent loaded');
   assert.equal(cv.rank, 'infantry');
   assert.equal(cv.access, 'write', 'Write/Edit in tools means write access');
@@ -767,4 +767,19 @@ test('ask_user: validates, answers via ctx.askQuestions / ctx.request, cancels, 
   const many = Array.from({ length: 6 }, () => qs[0]);
   await runTool('ask_user', { questions: many }, hook);
   assert.equal(seen.length, 4);
+});
+
+test('bundled commands and agents load at the lowest priority', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hchat-bundled-'));
+  const { loadCustomCommands } = await import('../src/commands.js');
+  const { loadAgentTypes } = await import('../src/agents.js');
+  const settings = { commands: { readClaudeDirs: false }, agents: { readClaudeDirs: false } };
+  const cmds = loadCustomCommands(dir, settings);
+  for (const n of ['commit', 'finish', 'todo', 'cv']) assert.equal(cmds.get(n)?.scope, 'bundled', n);
+  const cv = loadAgentTypes(dir, settings).get('computer-vision-engineer');
+  assert.deepEqual([cv.scope, cv.rank, cv.access], ['bundled', 'infantry', 'write']);
+  // A project file of the same name wins over the bundled one.
+  fs.mkdirSync(path.join(dir, '.hierieschat', 'commands'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.hierieschat', 'commands', 'todo.md'), 'mine');
+  assert.equal(loadCustomCommands(dir, settings).get('todo').scope, 'project');
 });

@@ -30,6 +30,8 @@
     "src/",
     "web/dist/",
     "skills/",
+    "commands/",
+    "agents/",
     "integrations/",
     "README.md",
     "LICENSE"

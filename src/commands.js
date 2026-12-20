@@ -1,6 +1,7 @@
 // Custom slash commands: Markdown prompt files.
 //   ~/.hierieschat/commands/<name>.md       your commands, in every project
 //   <project>/.hierieschat/commands/<name>.md  project commands (win over yours)
+//   <install>/commands                      commands bundled with HieriesChat (lowest priority)
 //   <project>/.claude/commands, ~/.claude/commands  Claude-style commands, for compatibility
 //                                   (turn off with "commands": { "readClaudeDirs": false })
 // Sub-folders give namespaced names: commands/git/commit.md → /git:commit
@@ -17,7 +18,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { HOME, projectDir } from './config.js';
+
+/** Commands that ship with HieriesChat: <install>/commands. Lowest priority: yours and the project's win. */
+export const BUNDLED_COMMANDS = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), 'commands');
 
 export function parseFrontmatter(text) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
@@ -58,7 +63,8 @@ function scan(dir, scope, map, prefix = '') {
 /** Map of command name → { name, description, body, file, scope }. */
 export function loadCustomCommands(cwd, settings = {}) {
   const map = new Map();
-  // Later scans win: Claude-style folders first, then your own (which win over them).
+  // Later scans win: bundled commands first, then Claude-style folders, then your own (which win over them).
+  scan(BUNDLED_COMMANDS, 'bundled', map);
   if (settings.commands?.readClaudeDirs !== false) {
     scan(path.join(os.homedir(), '.claude', 'commands'), '.claude (user)', map);
     scan(path.join(cwd, '.claude', 'commands'), '.claude (project)', map);
