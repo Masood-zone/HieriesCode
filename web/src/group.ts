@@ -1,12 +1,14 @@
 // Arrange transcript items for display: split into turns, and fold runs of consecutive read-only
-// tools (read_file, list_dir, search) into one "Explored…" row, as screen 02 shows.
+// tools (read_file, list_dir, search) into one "Explored…" row, as screen 02 shows. Runs of terminal
+// commands fold into one collapsed "Ran a command" row the same way, so they never fill the chat.
 import type { Item } from './transcript';
 
 export type ToolItem = Extract<Item, { kind: 'tool' }>;
 
 export type Block =
   | { kind: 'item'; key: string; item: Item }
-  | { kind: 'explore'; key: string; tools: ToolItem[] };
+  | { kind: 'explore'; key: string; tools: ToolItem[] }
+  | { kind: 'commands'; key: string; tools: ToolItem[] };
 
 export interface Turn { key: string; user: Extract<Item, { kind: 'user' }> | null; blocks: Block[] }
 
@@ -27,6 +29,11 @@ export function groupTurns(items: Item[]): Turn[] {
     if (it.kind === 'tool' && EXPLORE_TOOLS.has(it.name)) {
       if (last?.kind === 'explore') last.tools.push(it);
       else cur.blocks.push({ kind: 'explore', key: `x${it.key}`, tools: [it] });
+      continue;
+    }
+    if (it.kind === 'tool' && it.name === 'run_command') {
+      if (last?.kind === 'commands') last.tools.push(it);
+      else cur.blocks.push({ kind: 'commands', key: `c${it.key}`, tools: [it] });
       continue;
     }
     // Thinking between two explore calls doesn't split the group: it shows inside the turn instead.
@@ -50,4 +57,12 @@ export function exploreLabel(tools: ToolItem[]): string {
   ].filter(Boolean) as string[];
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] ?? 'the project';
   return `${running ? 'Exploring' : 'Explored'} ${list}`;
+}
+
+/** "Ran a command", "Ran 3 commands" (or "Running…" while the last one runs). Checks after edits count too. */
+export function commandsLabel(tools: ToolItem[]): string {
+  const running = tools.some((t) => t.endAt === null);
+  const n = tools.length;
+  const what = n === 1 ? 'a command' : `${n} commands`;
+  return running ? `Running ${what}…` : `Ran ${what}`;
 }

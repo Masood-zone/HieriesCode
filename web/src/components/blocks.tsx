@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import type { Todo } from '../api';
 import type { Item } from '../transcript';
-import { exploreLabel, type ToolItem } from '../group';
+import { commandsLabel, exploreLabel, type ToolItem } from '../group';
 import { Diff } from './Diff';
 import { Markdown } from './Markdown';
 import { platform } from '../platform';
@@ -148,6 +148,29 @@ export function ExploreRow({ tools }: { tools: ToolItem[] }) {
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+// ── Terminal commands group ─────────────────────────────────────────────────
+/** Every terminal command of a run folds into one "Ran a command" row; open it to see each one. */
+export function CommandsRow({ tools, awaitingKey }: { tools: ToolItem[]; awaitingKey?: string }) {
+  const [open, setOpen] = useState(false);
+  const busy = tools.some((t) => t.endAt === null);
+  const failed = tools.filter((t) => t.endAt !== null && t.isError).length;
+  // A command waiting on a permission card stays in view, so the question is never hidden.
+  const shown = open || (!!awaitingKey && tools.some((t) => t.key === awaitingKey));
+  return (
+    <div>
+      <Row icon={<SquareTerminal size={16} />} busy={busy} open={shown} onToggle={() => setOpen(!shown)}
+        right={!busy && failed ? <span className="inline-flex items-center gap-1 text-danger"><X size={14} />{failed} failed</span> : undefined}>
+        <Verb>{commandsLabel(tools)}</Verb>
+      </Row>
+      {shown && (
+        <div className="mt-1 ml-5 space-y-1 border-l border-border pl-3">
+          {tools.map((t) => <ToolRow key={t.key} tool={t} awaiting={t.key === awaitingKey} />)}
+        </div>
       )}
     </div>
   );

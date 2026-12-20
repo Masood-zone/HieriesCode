@@ -9,6 +9,7 @@ import { api, ApiError, type ModelGroup, type ProviderInfo, type SkillInfo, type
 import { modelLabel } from './ModelPicker';
 import { CYCLE, ModeSlider } from './ModePill';
 import { RankIcon } from './Agents';
+import { BUILD_VERSION } from '../changelog';
 import { CommandsTab, HooksTab, McpTab } from './ManageTabs';
 
 type Tab = 'models' | 'permissions' | 'agents' | 'skills' | 'commands' | 'mcp' | 'hooks' | 'appearance';
@@ -16,7 +17,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'models', label: 'Models & providers' }, { id: 'permissions', label: 'Permissions & thinking' }, { id: 'agents', label: 'Cavalry & Infantry' }, { id: 'skills', label: 'Skills' }, { id: 'commands', label: 'Commands' }, { id: 'mcp', label: 'MCP servers' }, { id: 'hooks', label: 'Hooks' }, { id: 'appearance', label: 'Appearance' },
 ];
 
-export function SettingsPage({ sessionId, onKeysChanged, onShortcuts }: { sessionId: string | null; onKeysChanged: () => void; onShortcuts?: () => void }) {
+export function SettingsPage({ sessionId, onKeysChanged, onShortcuts, onChangelog }: { sessionId: string | null; onKeysChanged: () => void; onShortcuts?: () => void; onChangelog?: () => void }) {
   const [tab, setTab] = useState<Tab>('models');
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -43,6 +44,11 @@ export function SettingsPage({ sessionId, onKeysChanged, onShortcuts }: { sessio
             {onShortcuts && (
               <button type="button" onClick={onShortcuts} className="mt-4 flex w-full items-center gap-2 border-t border-border px-4 pt-4 text-left text-[14px] text-muted hover:text-text">
                 <Keyboard size={15} />Keyboard shortcuts<kbd className="ml-auto rounded border border-border bg-surface px-1.5 font-mono text-[12px]">?</kbd>
+              </button>
+            )}
+            {onChangelog && (
+              <button type="button" onClick={onChangelog} className="mt-2 flex w-full items-center gap-2 px-4 text-left text-[14px] text-muted hover:text-text">
+                <Sparkles size={15} />What’s new{BUILD_VERSION && <span className="ml-auto font-mono text-[12px] text-faint">v{BUILD_VERSION}</span>}
               </button>
             )}
           </nav>

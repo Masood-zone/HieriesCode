@@ -8,7 +8,7 @@ import type { AgentState } from '../api';
 import { api } from '../api';
 import { AGENT_TOOLS, isFinished, type AgentNode, type Item } from '../transcript';
 import { groupTurns, type ToolItem } from '../group';
-import { AnswerBlock, ExploreRow, NoticeRow, ThinkingRow, ToolRow, fmtDuration, fmtTokens } from './blocks';
+import { AnswerBlock, CommandsRow, ExploreRow, NoticeRow, ThinkingRow, ToolRow, fmtDuration, fmtTokens } from './blocks';
 import { Markdown } from './Markdown';
 
 export interface AgentsCtx { agents: Record<string, AgentNode>; order: string[]; sessionId: string | null; now?: number }
@@ -63,6 +63,7 @@ export function AgentItems({ items, hideLastAnswer = false }: { items: Item[]; h
     <div className="flex flex-col gap-1.5">
       {turns.flatMap((t) => t.blocks).map((b) => {
         if (b.kind === 'explore') return <ExploreRow key={b.key} tools={b.tools} />;
+        if (b.kind === 'commands') return <CommandsRow key={b.key} tools={b.tools} />;
         const it = b.item;
         switch (it.kind) {
           case 'thinking': return <ThinkingRow key={b.key} item={it} />;

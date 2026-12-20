@@ -18,6 +18,8 @@ import { StatusStrip } from './components/StatusStrip';
 import { Composer, type ComposerHandle } from './components/Composer';
 import { editable, PermissionCard } from './components/Approval';
 import { ShortcutsDialog } from './components/Shortcuts';
+import { ChangelogDialog } from './components/Changelog';
+import { hasUnseenRelease, markReleaseSeen } from './changelog';
 import { useAttention } from './attention';
 import { ModelPicker, modelLabel } from './components/ModelPicker';
 import { FirstRun } from './components/FirstRun';
@@ -69,6 +71,8 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
   const [editBusy, setEditBusy] = useState(false);
   const [searchKey, setSearchKey] = useState(0);
   const [shortcuts, setShortcuts] = useState(false);
+  // The changelog opens by itself once after an update, and from Settings any time.
+  const [changelog, setChangelog] = useState(() => hasUnseenRelease());
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
   const composer = useRef<ComposerHandle>(null);
   const drag = useRef(0);
@@ -207,7 +211,7 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
             <div className="flex h-16 shrink-0 items-center gap-3 border-b border-border px-6">
               <button type="button" onClick={() => setView('session')} className="rounded-control px-2 py-1 text-[14px] text-muted hover:bg-sidebar hover:text-text">← Back to {state.items.length ? 'the session' : 'home'}</button>
             </div>
-            <SettingsPage sessionId={info?.id ?? null} onKeysChanged={() => { void s.refresh(); setProviders(null); }} onShortcuts={() => setShortcuts(true)} />
+            <SettingsPage sessionId={info?.id ?? null} onKeysChanged={() => { void s.refresh(); setProviders(null); }} onShortcuts={() => setShortcuts(true)} onChangelog={() => setChangelog(true)} />
           </>
         ) : firstRun ? (
           <FirstRun preferred={info?.provider?.id ?? null} onConnected={() => void s.refresh()} />
@@ -280,6 +284,7 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
       </main>
       {rewind && info && <RewindDialog sessionId={info.id} pick={rewind} onClose={() => setRewind(null)} />}
       {shortcuts && <ShortcutsDialog onClose={() => setShortcuts(false)} />}
+      {changelog && <ChangelogDialog onClose={() => { markReleaseSeen(); setChangelog(false); }} />}
       {/* Tell screen readers when HieriesCode is waiting for an answer. */}
       <div aria-live="assertive" className="sr-only">{permission ? `HieriesCode needs your approval: ${permission.title}` : plan ? 'The plan is ready for your review.' : question ? 'HieriesCode has questions for you.' : ''}</div>
     </div>

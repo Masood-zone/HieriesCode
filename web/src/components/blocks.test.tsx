@@ -25,12 +25,17 @@ describe('conversation rendering', () => {
     expect(screen.getByText('Edited')).toBeTruthy();
     expect(screen.getByText('old line')).toBeTruthy(); // edits open by default
     expect(screen.getByText('new line')).toBeTruthy();
-    expect(screen.getByText('Ran')).toBeTruthy();
+    // Terminal commands are folded away: only "Ran a command" shows until it is opened.
+    expect(screen.getByText('Ran a command')).toBeTruthy();
+    expect(screen.queryByText('npm test')).toBeNull();
     expect(screen.getByText('loginLimiter').tagName).toBe('CODE');
     expect(container.querySelector('script')).toBeNull(); // raw HTML is not rendered
     expect(screen.getByText('41s · 18k in · 2.1k out · 7 requests')).toBeTruthy();
     await userEvent.click(screen.getByText('Explored 1 file and 1 search'));
     expect(screen.getByText('a.ts')).toBeTruthy();
+    await userEvent.click(screen.getByText('Ran a command'));
+    expect(screen.getByText('npm test')).toBeTruthy();
+    expect(screen.getByText('Ran')).toBeTruthy();
   });
 
   it('shows the tasks card at the top of the running turn and hides todo_write rows', () => {

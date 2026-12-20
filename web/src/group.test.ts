@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exploreLabel, groupTurns, type ToolItem } from './group';
+import { commandsLabel, exploreLabel, groupTurns, type ToolItem } from './group';
 import type { Item } from './transcript';
 
 const tool = (id: string, name: string, input: Record<string, unknown> = {}, done = true): ToolItem => ({
@@ -27,6 +27,19 @@ describe('tool-row grouping', () => {
     const turns = groupTurns(items);
     expect(turns.map((t) => t.user?.key)).toEqual(['u1', 'u2']);
     expect(turns[0].blocks.map((b) => b.kind)).toEqual(['explore', 'item', 'explore']);
-    expect(turns[1].blocks.map((b) => b.kind)).toEqual(['item']);
+    expect(turns[1].blocks.map((b) => b.kind)).toEqual(['commands']);
+  });
+});
+
+describe('terminal commands', () => {
+  it('folds consecutive commands into one collapsed group, split by other work', () => {
+    const items: Item[] = [user('u1'), tool('1', 'run_command'), tool('2', 'run_command'), tool('3', 'edit_file'), tool('4', 'run_command')];
+    const [turn] = groupTurns(items);
+    expect(turn.blocks.map((b) => b.kind)).toEqual(['commands', 'item', 'commands']);
+    expect(commandsLabel((turn.blocks[0] as { tools: ToolItem[] }).tools)).toBe('Ran 2 commands');
+    expect(commandsLabel((turn.blocks[2] as { tools: ToolItem[] }).tools)).toBe('Ran a command');
+  });
+  it('says Running while one is still going', () => {
+    expect(commandsLabel([tool('1', 'run_command', {}, false)])).toBe('Running a command…');
   });
 });
