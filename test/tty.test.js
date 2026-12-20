@@ -136,6 +136,59 @@ test('tty: arrow-key menu picks with ↓ + Enter or a number, and keeps keys out
   } finally { t.close(); }
 });
 
+test('tty: ask_user questions — single, multi, Other, cancel (arrow-key menu)', async () => {
+  const { createAskQuestions } = await import('../src/askquestions.js');
+  const t = terminal();
+  const select = createSelect({ capture: t.ui.capture, onInterrupt: () => {} });
+  const typedLines = [];
+  const ask = async () => typedLines.shift() ?? '';
+  const aq = createAskQuestions({ select, ask });
+  const qs = [
+    { header: 'Library', question: 'Which library?', multiSelect: false, options: [{ label: 'axios', description: 'popular' }, { label: 'fetch' }] },
+    { header: 'Features', question: 'Which features?', multiSelect: true, options: [{ label: 'a' }, { label: 'b' }, { label: 'c' }] },
+  ];
+  try {
+    let p = aq(qs);
+    assert.match(t.screen.text, /Library .*\(1\/2\).*Which library\?/);
+    assert.match(t.screen.text, /popular/); // description shown
+    assert.match(t.screen.text, /Other \(type your own\)/);
+    await t.press('down', 'enter'); // fetch
+    assert.match(t.screen.text, /\(2\/2\).*Which features\?/);
+    await t.press(' ', 'down', 'down', ' ', 'enter'); // a + c
+    assert.deepEqual(await p, { answers: [{ selected: ['fetch'], other: null }, { selected: ['a', 'c'], other: null }] });
+    assert.match(t.screen.text, /answers .*Library: fetch/);
+
+    // Other on a single-select, and Other ticked alongside an option on a multi-select.
+    typedLines.push('mine', 'custom');
+    p = aq(qs);
+    await t.press('up', 'enter'); // wraps to Other
+    await t.press(' ', 'down', 'down', 'down', ' ', 'enter'); // a + Other
+    assert.deepEqual(await p, { answers: [{ selected: [], other: 'mine' }, { selected: ['a'], other: 'custom' }] });
+
+    // Esc cancels everything.
+    p = aq(qs);
+    await t.press('esc');
+    assert.deepEqual(await p, { cancelled: true });
+    p = aq(qs);
+    await t.press('enter', 'esc');
+    assert.deepEqual(await p, { cancelled: true });
+  } finally { t.close(); }
+});
+
+test('tty: ask_user falls back to numbered input without an arrow-key menu', async () => {
+  const { createAskQuestions } = await import('../src/askquestions.js');
+  const replies = ['2', '1, 3', 'something else'];
+  const aq = createAskQuestions({ select: undefined, ask: async () => replies.shift() ?? '' });
+  const r = await aq([
+    { header: 'One', question: 'q1', multiSelect: false, options: [{ label: 'x' }, { label: 'y' }] },
+    { header: 'Two', question: 'q2', multiSelect: true, options: [{ label: 'a' }, { label: 'b' }, { label: 'c' }] },
+    { header: 'Three', question: 'q3', multiSelect: false, options: [{ label: 'p' }] },
+  ]);
+  assert.deepEqual(r, { answers: [{ selected: ['y'], other: null }, { selected: ['a', 'c'], other: null }, { selected: [], other: 'something else' }] });
+  const c2 = await createAskQuestions({ select: undefined, ask: async () => '' })([{ header: 'h', question: 'q', multiSelect: false, options: [{ label: 'x' }] }]);
+  assert.deepEqual(c2, { cancelled: true });
+});
+
 /** A small project folder for the "@" scenarios. */
 async function project() {
   const fs = await import('node:fs');

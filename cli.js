@@ -30,6 +30,7 @@ import { pastedFiles, fileAttachment, attachedBytes, chipLabel, expandChips, rea
 import { listTurns, undoFrom, conflictsFrom } from './src/checkpoint.js';
 import { MODES, MODE_INFO, normalizeMode, nextMode } from './src/permissions.js';
 import { createSelect } from './src/select.js';
+import { createAskQuestions } from './src/askquestions.js';
 import { createTypeahead, wrap } from './src/typeahead.js';
 import { askAside } from './src/btw.js';
 import { createTui } from './src/tui/app.js';
@@ -1417,6 +1418,7 @@ async function runPrompt(text, images = []) {
   let live = true; // false once the turn is abandoned: it must not draw on the screen any more
   const io = {
     ask, select: selectMenu ? select : undefined,
+    askQuestions: createAskQuestions({ select: selectMenu ? select : undefined, ask }),
     emit: (e) => { if (live) r.emit(e); }, pause: () => { if (live) r.pause(); }, resume: (l) => { if (live) r.resume(l); },
   };
   try {

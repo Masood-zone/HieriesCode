@@ -118,3 +118,36 @@ test('tui: "/" later in the message lists skills and inserts the picked one', as
     assert.equal(await p, 'please /review this file');
   }, { items });
 });
+
+test('tui: ask_user questions use dialogs with multi-select and a typed Other', async () => {
+  const { createAskQuestions } = await import('../src/askquestions.js');
+  await withTui(async ({ tui, screen }) => {
+    const key = async (...ks) => { for (const k of ks) { process.stdin.emit('data', k); await new Promise((r) => setTimeout(r, 40)); } };
+    const typed = [];
+    const aq = createAskQuestions({ select: (o) => tui.select(o), ask: async () => typed.shift() ?? '', print: () => {} });
+    const qs = [
+      { header: 'Mode', question: 'Pick one', multiSelect: false, options: [{ label: 'fast', description: 'quick' }, { label: 'slow' }] },
+      { header: 'Opts', question: 'Pick some', multiSelect: true, options: [{ label: 'a' }, { label: 'b' }] },
+    ];
+    let p = aq(qs);
+    await key();
+    const s = await screen();
+    assert.match(s, /Pick one/);
+    assert.match(s, /quick/);
+    assert.match(s, /Other \(type your own\)/);
+    await key('\x1b[B', '\r'); // slow
+    await key(' ', '\x1b[B', ' ', '\r'); // a, b
+    assert.deepEqual(await p, { answers: [{ selected: ['slow'], other: null }, { selected: ['a', 'b'], other: null }] });
+    assert.match(await screen(), /\[x\] a/);
+
+    typed.push('free text');
+    p = aq([qs[0]]);
+    await key('\x1b[A', '\r'); // wraps to Other
+    assert.deepEqual(await p, { answers: [{ selected: [], other: 'free text' }] });
+
+    p = aq(qs);
+    await key('\x1b');
+    await new Promise((r) => setTimeout(r, 80)); // a bare Esc is disambiguated after a short wait
+    assert.deepEqual(await p, { cancelled: true });
+  });
+});

@@ -181,11 +181,14 @@ export function createTui(opts) {
     body.push(c.bold(c.light(truncate(q || 'Choose', inner - 4))) + ' '.repeat(Math.max(1, inner - Math.min(q.length || 6, inner - 4) - 3)) + c.grey('esc'));
     body.push('');
     d.options.forEach((o, i) => {
-      const label = truncate(stripAnsi(String(o)), inner - 6) + (i === d.escHint ? ' (esc)' : '');
-      body.push(pickRow(`${i + 1}. ${label}`, i === d.sel, inner));
+      const o_ = typeof o === 'object' && o ? o : { label: o };
+      const label = truncate(stripAnsi(String(o_.label)), inner - 10) + (i === d.escHint ? ' (esc)' : '');
+      const box = d.multi ? (d.ticked.has(i) ? '[x] ' : '[ ] ') : '';
+      body.push(pickRow(`${i + 1}. ${box}${label}`, i === d.sel, inner));
+      if (o_.description) body.push(c.grey('       ' + truncate(stripAnsi(String(o_.description)), inner - 8)));
     });
     body.push('');
-    body.push(c.grey('↑↓ select  enter confirm  esc cancel'));
+    body.push(c.grey(d.multi ? '↑↓ move  space toggle  enter confirm  esc cancel' : '↑↓ select  enter confirm  esc cancel'));
     const h = body.length + 2;
     const top = Math.max(0, Math.floor((rows - h) / 2) - 2);
     const left = Math.max(0, Math.floor((mainWidth() - w) / 2));
@@ -354,8 +357,11 @@ export function createTui(opts) {
     if (k.name === 'escape') return closeDialog(-1);
     if (k.name === 'up' || k.name === 'k' || (k.name === 'tab' && k.shift)) d.sel = (d.sel - 1 + n) % n;
     else if (k.name === 'down' || k.name === 'j' || k.name === 'tab') d.sel = (d.sel + 1) % n;
+    else if (d.multi && (k.name === 'space' || k.ch === ' ')) { d.ticked.has(d.sel) ? d.ticked.delete(d.sel) : d.ticked.add(d.sel); }
     else if (k.name === 'return' || k.name === 'enter') return closeDialog(d.sel);
-    else if (k.ch && /^[1-9]$/.test(k.ch) && Number(k.ch) <= n) return closeDialog(Number(k.ch) - 1);
+    else if (k.ch && /^[1-9]$/.test(k.ch) && Number(k.ch) <= n) {
+      if (d.multi) { const j = Number(k.ch) - 1; d.ticked.has(j) ? d.ticked.delete(j) : d.ticked.add(j); } else return closeDialog(Number(k.ch) - 1);
+    }
     schedule();
   }
 
@@ -363,11 +369,15 @@ export function createTui(opts) {
     const d = st.dialog;
     st.dialog = null;
     // Leave a record of the answer in the transcript.
-    if (i >= 0) transcript.write(`  ${c.grey('→')} ${c.light(stripAnsi(String(d.options[i])))}\n`);
+    const lab = (o) => stripAnsi(String(typeof o === 'object' && o ? o.label : o));
+    const picked = d.multi && i >= 0 ? [...d.ticked].sort((a, b) => a - b) : null;
+    if (d.multi && i < 0) transcript.write(`  ${c.grey('→ cancelled')}\n`);
+    else if (picked) transcript.write(`  ${c.grey('→')} ${c.light(picked.map((j) => lab(d.options[j])).join(', ') || '(none)')}\n`);
+    else if (i >= 0) transcript.write(`  ${c.grey('→')} ${c.light(lab(d.options[i]))}\n`);
     else transcript.write(`  ${c.grey('→ cancelled')}\n`);
     st.frame = [];
     schedule();
-    d.resolve(i);
+    d.resolve(picked ?? i);
   }
 
   async function onEvent(e) {
@@ -520,9 +530,9 @@ export function createTui(opts) {
       });
     },
     /** A centred menu; resolves to the chosen index or -1. */
-    select({ question, options, initial = 0, escHint = null }) {
+    select({ question, options, initial = 0, escHint = null, multi = false }) {
       return new Promise((resolve) => {
-        st.dialog = { question, options, sel: Math.max(0, Math.min(options.length - 1, initial)), escHint, resolve };
+        st.dialog = { question, options, sel: Math.max(0, Math.min(options.length - 1, initial)), escHint, multi, ticked: new Set(), resolve };
         schedule();
       });
     },
