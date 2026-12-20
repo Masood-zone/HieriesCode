@@ -255,7 +255,7 @@ What you see:
 
 Safety: agents follow your permission mode. In Plan mode only read-only scouts can be sent. `/undo` and Rewind also put back what agents changed. While a soldier works, its files are claimed: a write to them from anyone else is refused with a message naming the soldier.
 
-**Your own agent types.** Besides the built-in `cavalry`, `infantry` (can write) and `infantry-scout` (read-only), you can add types as Markdown files in `.hierieschat/agents/` (per project) or `~/.hierieschat/agents/` (yours). The model sees each type's description and picks one by name:
+**Your own agent types.** Besides the built-in `cavalry`, `infantry` (can write) and `infantry-scout` (read-only), you can add types as Markdown files in `.hierieschat/agents/` (per project) or `~/.hierieschat/agents/` (yours). Claude-style agent files in `.claude/agents/` and `~/.claude/agents/` are read too (turn off with `"agents": { "readClaudeDirs": false }`): their `tools:` names (Read, Write, Edit, Bash, Glob, Grep, …) are mapped to HieriesChat's, and an agent whose tools include Write or Edit gets write access. The model sees each type's description and picks one by name:
 
 ```markdown
 ---
@@ -269,6 +269,8 @@ model: nvidia:z-ai/glm-5.3-flash   # optional: run on this model
 You review code. Look for bugs, unhandled errors and missing tests, and report them with file paths and line numbers.
 ```
 
+Every custom type can also be called directly with a slash command: `/reviewer fix the login bug` delegates the task to that agent (it appears in the `/` list tagged *agent*).
+
 | Setting | What it does | Default |
 |---|---|---|
 | `"maxCavalry"` / `"maxInfantry"` | How many work at the same time; more wait in a queue | 2 / 3 |
@@ -276,6 +278,7 @@ You review code. Look for bugs, unhandled errors and missing tests, and report t
 | `"cavalryMaxSteps"` / `"subagentMaxSteps"` | Model requests one general / one soldier may make | 60 / 30 |
 | `"cavalryModel"` / `"infantryModel"` | Models for each rank (then `"auxModel"`, then your main model) | your main model |
 | `"agents": { "disabled": ["reviewer"] }` | Hide custom types | none |
+| `"agents": { "readClaudeDirs": false }` | Don't read `.claude/agents` folders | true |
 
 ## Attaching files
 
@@ -349,6 +352,8 @@ Any OpenAI-compatible provider works. Log in with `h-chat login <provider>`, the
 | Fallback model | `"fallbackModel"` in settings | none |
 | Helper model | `"auxModel"`: a cheaper model for compaction summaries, and for Cavalry and Infantry unless `"cavalryModel"` / `"infantryModel"` are set | the main model |
 | Agents | `"maxCavalry"`, `"maxInfantry"`, `"maxAgentsPerTurn"` and more ([Cavalry and Infantry](#cavalry-and-infantry-agents-that-delegate)) | 2, 3, 12 |
+| MCP servers | `.mcp.json` in the project or `~/.hierieschat/mcp.json` ([MCP](#mcp-servers)) | none |
+| Claude-style files | `~/.claude/agents`, `~/.claude/commands`, `~/.claude/settings*.json` and the project equivalents are read too; `"commands": { "readClaudeDirs": false }` / `"agents": { "readClaudeDirs": false }` turn that off | on |
 | Key pool | `"keyPool": ["nvidia", "nvidia-work"]`: NVIDIA keys Cavalry and Infantry may share ([Rate limits](#rate-limits)) | off |
 | Biggest upload | `"maxUploadBytes"` in HieriesCode, per file | 8 GB |
 | Planning model | `"planModel"`: used while the mode is Plan | the main model |
@@ -408,6 +413,22 @@ A skill is a playbook the model loads when a task matches it. HieriesChat ships 
 ~/.hierieschat/skills/<name>/SKILL.md   your skills
 .claude/skills, ~/.claude/skills         read too, so existing Claude-style skills work
 ```
+
+The same catalog installs the other component kinds. `h-chat add "<npx line>"` (or `/add <npx line>` in a session) works out the kind from the flag and puts it where HieriesChat reads it:
+
+```
+h-chat add "npx claude-code-templates@latest --command git-workflow/commit"   → commands (invoked as /commit)
+h-chat add "npx claude-code-templates@latest --agent data-ai/reviewer"       → agent types (sent with send_infantry/send_cavalry, or /reviewer)
+h-chat add "npx claude-code-templates@latest --mcp filesystem/filesystem-access" → .mcp.json (see below)
+h-chat add "npx claude-code-templates@latest --hook git-workflow/smart-commit"  → hooks in settings.json
+h-chat add "npx claude-code-templates@latest --setting common/…"                → settings merged in
+```
+
+Add `--project` to install into the project instead of your home folder. Claude Code **mods** (TypeScript function-hook plugins) are not supported: they run inside Claude Code's own engine, not here — use hooks for the same automation.
+
+### MCP servers
+
+Servers in `<project>/.mcp.json` or `~/.hierieschat/mcp.json` (`{ "mcpServers": { "name": { "command", "args", "env"?, "cwd"? } } }`) are spawned on first use and speak MCP over stdio. Their tools appear to the model as `mcp__<server>__<tool>` and follow your permission mode and deny list like any other tool. A server that fails to start is skipped with a warning — it never blocks the conversation. `/mcp` lists the configured servers.
 
 ```markdown
 ---

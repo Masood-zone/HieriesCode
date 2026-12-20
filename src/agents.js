@@ -6,6 +6,10 @@
 // Besides the built-in types, custom ones are read from agent files:
 //   <project>/.hierieschat/agents/<name>.md   project agents (commit them)
 //   ~/.hierieschat/agents/<name>.md           your agents
+//   <project>/.claude/agents/<name>.md        Claude-style agents, for compatibility
+//   ~/.claude/agents/<name>.md                (turn off with "agents": { "readClaudeDirs": false })
+// Claude-style files keep their own frontmatter (tools: Read, Write, …): the tool names are mapped
+// to HieriesChat's, and an agent whose tools include Write or Edit gets access "write".
 // with frontmatter (the body is the agent's instructions):
 //   ---
 //   name: reviewer
@@ -16,6 +20,7 @@
 //   model: nvidia:z-ai/glm-5.3-flash   # optional: run on this model
 //   ---
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { HOME, projectDir } from './config.js';
 import { parseFrontmatter } from './commands.js';
@@ -52,10 +57,24 @@ export const BUILTIN_TYPES = {
   'infantry-scout': { name: 'infantry-scout', rank: 'infantry', access: 'read', builtin: true, description: 'A read-only soldier that explores the project and answers a question.', prompt: INFANTRY_READ_PROMPT },
 };
 
-export const agentDirs = (cwd) => [
-  { dir: path.join(projectDir(cwd), 'agents'), scope: 'project' },
-  { dir: path.join(HOME, 'agents'), scope: 'user' },
-];
+export const agentDirs = (cwd, settings = {}) => {
+  const dirs = [
+    { dir: path.join(projectDir(cwd), 'agents'), scope: 'project' },
+    { dir: path.join(HOME, 'agents'), scope: 'user' },
+  ];
+  if (settings.agents?.readClaudeDirs !== false) {
+    dirs.push({ dir: path.join(cwd, '.claude', 'agents'), scope: '.claude (project)' });
+    dirs.push({ dir: path.join(os.homedir(), '.claude', 'agents'), scope: '.claude (user)' });
+  }
+  return dirs;
+};
+
+/** Claude Code tool names → HieriesChat tool names (for .claude/agents compatibility). */
+const CLAUDE_TOOLS = {
+  read: 'read_file', write: 'write_file', edit: 'edit_file', multiedit: 'edit_file', notebookedit: 'edit_file',
+  bash: 'run_command', killshell: 'run_command', killbash: 'run_command',
+  glob: 'search', grep: 'search', webfetch: 'web_fetch', websearch: 'web_search',
+};
 
 const list = (v) => (Array.isArray(v) ? v : String(v ?? '').split(',')).map((x) => String(x).trim()).filter(Boolean);
 
@@ -64,7 +83,7 @@ export function loadAgentTypes(cwd, settings = {}) {
   const map = new Map(Object.entries(BUILTIN_TYPES).map(([k, v]) => [k, { ...v, scope: 'built-in' }]));
   const disabled = new Set(list(settings.agents?.disabled).map((s) => s.toLowerCase()));
   const seen = new Set();
-  for (const { dir, scope } of agentDirs(cwd)) {
+  for (const { dir, scope } of agentDirs(cwd, settings)) {
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
     for (const e of entries) {
@@ -78,11 +97,20 @@ export function loadAgentTypes(cwd, settings = {}) {
       seen.add(name);
       const rank = String(meta.rank ?? 'infantry').toLowerCase().trim();
       if (!RANKS.includes(rank)) continue;
-      const access = rank === 'infantry' ? (String(meta.access ?? 'read').toLowerCase().trim() === 'write' ? 'write' : 'read') : undefined;
-      const tools = list(meta.tools);
+      let tools = list(meta.tools);
+      let access = rank === 'infantry' ? (String(meta.access ?? 'read').toLowerCase().trim() === 'write' ? 'write' : 'read') : undefined;
+      if (scope.startsWith('.claude')) {
+        // Claude-style frontmatter: map its tool names, and infer write access from Write/Edit.
+        const mapped = [...new Set(tools.map((t) => CLAUDE_TOOLS[String(t).toLowerCase()] ?? null).filter(Boolean))];
+        if (mapped.length) tools = mapped;
+        if (meta.access === undefined && rank === 'infantry') access = tools.some((t) => t === 'write_file' || t === 'edit_file') ? 'write' : 'read';
+      }
+      // Descriptions stay short: the model picks a type from this line, and Claude-style files
+      // often carry paragraphs of examples in it.
+      const desc = String(meta.description || '(no description)').replace(/\s+/g, ' ').trim();
       map.set(name, {
         name, rank, access, scope, file,
-        description: String(meta.description || '(no description)').replace(/\s+/g, ' ').trim(),
+        description: desc.length > 300 ? desc.slice(0, 297).trimEnd() + '…' : desc,
         tools: tools.length ? tools : null,
         model: meta.model ? String(meta.model).trim() : null,
         prompt: body.trim(),

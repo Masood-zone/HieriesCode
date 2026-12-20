@@ -178,3 +178,149 @@ export function removeSkill(name, { cwd = process.cwd(), target = 'user' } = {})
   if (lock.skills?.[n]) { delete lock.skills[n]; writeLock(dest, lock); }
   return dir;
 }
+
+// ── Other component kinds (commands, hooks, MCPs, agents, settings) ─────────
+// The same claude-code-templates catalog installs them with --command/--hook/--mcp/--agent/
+// --setting. Each kind lands somewhere different in the temp folder; this copies or merges it
+// into the matching HieriesChat location:
+//   command  .claude/commands/**.md      → ~/.hierieschat/commands/ or <project>/.hierieschat/commands/
+//   agent    .claude/agents/*.md         → ~/.hierieschat/agents/ or <project>/.hierieschat/agents/
+//   mcp      .mcp.json                   → merged into ~/.hierieschat/mcp.json or <project>/.mcp.json
+//   hook     .claude/settings*.json      → "hooks" merged into the matching settings.json
+//   setting  .claude/settings*.json      → merged into the matching settings.json
+// Nothing installed this way is run: commands run only when you invoke them, MCP servers only
+// when the model calls one of their tools.
+
+export const COMPONENT_KINDS = ['skill', 'command', 'agent', 'mcp', 'hook', 'setting'];
+const KIND_FLAG = { skill: '--skill', command: '--command', agent: '--agent', mcp: '--mcp', hook: '--hook', setting: '--setting' };
+
+/** Pull the component kind and list out of an npx line or a bare list. Returns { kind, specs }. */
+export function parseComponentSpec(input) {
+  const text = (Array.isArray(input) ? input.join(' ') : String(input ?? '')).replace(/["']/g, ' ');
+  let kind = 'skill';
+  for (const [k, flag] of Object.entries(KIND_FLAG)) {
+    const m = new RegExp(`${flag}(?:=|\\s+)(\\S+)`).exec(text);
+    if (m) { kind = k; return { kind, specs: parseSpecList(m[1]) }; }
+  }
+  return { kind, specs: parseSpecList(text.split(/\s+/).filter((t) => t && !t.startsWith('-') && t !== 'npx' && !/^claude-code-templates(@|$)/.test(t)).join(',')) };
+}
+
+function parseSpecList(raw) {
+  const out = [];
+  for (const s of String(raw).split(/[,\s]+/).map((x) => x.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean)) {
+    if (!VALID.test(s)) throw new Error(`"${s}" is not a valid component path (expected e.g. git-workflow/commit).`);
+    if (!out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
+/** Run claude-code-templates for any kind. Same as fetchFromTemplates but with the kind's flag. */
+export function fetchComponent(kind, specs, { log = () => {}, signal } = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hieries-comp-'));
+  const args = ['-y', 'claude-code-templates@latest', KIND_FLAG[kind], specs.join(','), '--yes', '-d', tmp];
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', args.map((a) => (/[\s]/.test(a) ? `"${a}"` : a)), {
+      cwd: tmp, shell: process.platform === 'win32', windowsHide: true, env: { ...process.env, CI: '1' }, signal,
+    });
+    let output = '';
+    const onData = (d) => {
+      output += d;
+      for (const l of String(d).split(/\r?\n/)) if (l.trim()) log(l.replace(/\x1b\[[0-9;]*m/g, ''));
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('error', (e) => { fs.rmSync(tmp, { recursive: true, force: true }); reject(new Error(`Could not run npx: ${e.message}`)); });
+    child.on('close', (code) => {
+      if (code !== 0 && !/^ *ok/m.test(output)) {
+        fs.rmSync(tmp, { recursive: true, force: true });
+        reject(new Error(`claude-code-templates exited with code ${code}.\n${output.trim().split('\n').slice(-8).join('\n')}`));
+      } else resolve({ tmp, output });
+    });
+  });
+}
+
+const mergeJson = (file, patch) => {
+  let cur = {};
+  try { cur = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* new file */ }
+  const out = { ...cur };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && cur[k] && typeof cur[k] === 'object' && !Array.isArray(cur[k])) out[k] = { ...cur[k], ...v };
+    else out[k] = v;
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(out, null, 2) + '\n');
+};
+
+/** Every .md file under root (relative paths). */
+function findMdFiles(root) {
+  const out = [];
+  const walk = (dir, rel) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(path.join(dir, e.name), r);
+      else if (e.isFile() && e.name.endsWith('.md')) out.push(r);
+    }
+  };
+  walk(root, '');
+  return out;
+}
+
+/**
+ * Install commands, agents, MCPs, hooks or settings from the catalog.
+ * input: anything parseComponentSpec accepts. opts: { cwd, target: 'user'|'project', force, log, signal }
+ * Returns { kind, dest, installed: [name], merged: [file], failed: [{ spec, reason }] }.
+ */
+export async function installComponent(input, { cwd = process.cwd(), target = 'user', force = false, log, signal } = {}) {
+  const { kind, specs } = parseComponentSpec(input);
+  if (kind === 'skill') return installSkills(input, { cwd, target, force, log, signal });
+  if (!COMPONENT_KINDS.includes(kind)) throw new Error(`Unknown component kind "${kind}". Kinds: ${COMPONENT_KINDS.join(', ')}.`);
+  if (!specs.length) throw new Error(`No ${kind}s given. Example: h-chat add "npx claude-code-templates@latest --${KIND_FLAG[kind].slice(2)} git-workflow/commit"`);
+  const { tmp } = await fetchComponent(kind, specs, { log, signal });
+  try {
+    const installed = [];
+    const merged = [];
+    const failed = [];
+    const claudeDir = path.join(tmp, '.claude');
+    if (kind === 'command' || kind === 'agent') {
+      const sub = kind === 'command' ? 'commands' : 'agents';
+      const dest = path.join(target === 'project' ? projectDir(cwd) : HOME, sub);
+      const found = findMdFiles(path.join(claudeDir, sub));
+      for (const rel of found) {
+        const to = path.join(dest, rel);
+        if (fs.existsSync(to) && !force) { failed.push({ spec: rel, reason: 'already installed (use --force to replace it)' }); continue; }
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.cpSync(path.join(claudeDir, sub, rel), to);
+        installed.push(rel.replace(/\.md$/, ''));
+      }
+      for (const s of specs) if (!found.some((f) => f.toLowerCase().includes(s.split('/').pop().toLowerCase()))) failed.push({ spec: s, reason: 'not found in the catalog' });
+      return { kind, dest, installed, merged, failed };
+    }
+    if (kind === 'mcp') {
+      const cfg = readJsonSafe(path.join(tmp, '.mcp.json'));
+      const servers = cfg?.mcpServers;
+      if (!servers || !Object.keys(servers).length) return { kind, dest: null, installed, merged, failed: specs.map((spec) => ({ spec, reason: 'no .mcp.json in the download' })) };
+      const dest = target === 'project' ? path.join(cwd, '.mcp.json') : path.join(HOME, 'mcp.json');
+      mergeJson(dest, { mcpServers: servers });
+      return { kind, dest, installed: Object.keys(servers), merged: [dest], failed };
+    }
+    // hook / setting: merge every .claude/settings*.json found into the matching settings file.
+    const dest = target === 'project' ? path.join(projectDir(cwd), 'settings.json') : path.join(HOME, 'settings.json');
+    let files = [];
+    try { files = fs.readdirSync(claudeDir).filter((f) => /^settings(\.local)?\.json$/.test(f)); } catch { /* none */ }
+    if (!files.length) return { kind, dest: null, installed, merged, failed: specs.map((spec) => ({ spec, reason: 'no settings file in the download' })) };
+    for (const f of files) {
+      const patch = readJsonSafe(path.join(claudeDir, f));
+      if (!patch || typeof patch !== 'object') continue;
+      mergeJson(dest, patch);
+      merged.push(dest);
+      installed.push(f);
+    }
+    return { kind, dest, installed, merged, failed };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function readJsonSafe(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } }

@@ -24,7 +24,7 @@ import { listAgents } from './src/forces.js';
 import { prepareDroppedFiles, UPLOADS_DIR } from './src/files.js';
 import { queueState } from './src/ratelimit.js';
 import { SKILL_TEMPLATE, loadSkills } from './src/skills.js';
-import { installSkills, removeSkill } from './src/skillinstall.js';
+import { installSkills, removeSkill, installComponent, parseComponentSpec } from './src/skillinstall.js';
 import { attachSuggestions, inputRows } from './src/suggest.js';
 import { pastedFiles, fileAttachment, attachedBytes, chipLabel, expandChips, readClipboard, imageMime, supportsVision, PASTE_CHIP_LINES, PASTE_CHIP_CHARS } from './src/attachments.js';
 import { listTurns, undoFrom, conflictsFrom } from './src/checkpoint.js';
@@ -57,6 +57,7 @@ Usage:
   h-chat models [provider] [all] [q]  list a provider's pinned models (all: every model it offers)
   h-chat skills add "<list|npx line>" install skills from claude-code-templates (--bundle, --project, --force)
   h-chat skills list | remove <name>  show or remove installed skills
+  h-chat add "<npx line>"             install any catalog component: skill, command, agent, mcp, hook, setting
   h-chat update                       update HieriesChat
   h-chat -v, --version                show the version
 
@@ -91,7 +92,7 @@ const VALUE_FLAGS = {
   '--max-turns': 'maxTurns', '--mode': 'mode', '--permission-mode': 'mode', '--file': 'file', '--lines': 'lines', '--append-system-prompt': 'appendSystemPrompt',
   '--token': 'token', '--port': 'port',
 };
-const COMMANDS = ['web', 'login', 'logout', 'whoami', 'resume', 'sessions', 'list', 'update', 'providers', 'models', 'keys', 'skills', 'help', 'version'];
+const COMMANDS = ['web', 'login', 'logout', 'whoami', 'resume', 'sessions', 'list', 'update', 'providers', 'models', 'keys', 'skills', 'add', 'help', 'version'];
 const die = (msg) => { console.error(c.red(msg)); process.exit(1); };
 
 const opts = { positional: [] };
@@ -128,7 +129,9 @@ const known = new Set(['-p', '--print', '-c', '--continue', 'resume', '--include
 const SKILL_FLAGS = ['--bundle', '--project', '--user', '--force'];
 const WEB_FLAGS = ['--no-open', '--dev'];
 const KEYS_FLAGS = ['--yes', '-y'];
-for (const f of flags) if (!known.has(f) && !(cmd === 'skills' && SKILL_FLAGS.includes(f)) && !(cmd === 'web' && WEB_FLAGS.includes(f)) && !(cmd === 'keys' && KEYS_FLAGS.includes(f))) die(`Unknown option ${f}. Run "h-chat --help" for the list.`);
+// `h-chat add` takes the catalog's own flags (--command, --mcp, …) when the npx line is not quoted as one argument.
+const ADD_FLAGS = ['--skill', '--command', '--agent', '--mcp', '--hook', '--setting', '--loop', '--force', '--project', '--user'];
+for (const f of flags) if (!known.has(f) && !(cmd === 'skills' && SKILL_FLAGS.includes(f)) && !(cmd === 'web' && WEB_FLAGS.includes(f)) && !(cmd === 'keys' && KEYS_FLAGS.includes(f)) && !(cmd === 'add' && ADD_FLAGS.includes(f))) die(`Unknown option ${f}. Run "h-chat --help" for the list.`);
 if (opts.mode && !normalizeMode(opts.mode)) die(`Unknown --mode "${opts.mode}". Modes: ${MODES.join(', ')}`);
 if (opts.outputFormat && !FORMATS.includes(opts.outputFormat)) die(`--output-format must be one of: ${FORMATS.join(', ')}`);
 
@@ -346,6 +349,24 @@ function reportInstall(r, say) {
   if (r.hint) say(c.light(`\n  ${r.hint}`));
 }
 const skillTarget = () => (has('--bundle') ? 'bundle' : has('--project') ? 'project' : 'user');
+
+// `h-chat add "<npx line>"`: install any catalog component (skill, command, agent, mcp, hook, setting).
+// The catalog's flags also work directly: h-chat add --command git-workflow/commit
+if (cmd === 'add') {
+  try {
+    const flagKind = ADD_FLAGS.map((f) => [f, flags.has(f)]).find(([, on]) => on)?.[0];
+    const spec = flagKind ? `${flagKind} ${opts.positional.join(',')}` : opts.positional;
+    const { kind } = parseComponentSpec(spec);
+    console.log(c.grey(`  Fetching ${kind}${kind.endsWith('s') ? '' : 's'} with claude-code-templates (this can take a minute)…`));
+    const r = await installComponent(spec, { cwd: process.cwd(), target: has('--project') ? 'project' : 'user', force: has('--force'), log: (l) => console.log(c.grey('  │ ' + l)) });
+    if (r.installed?.length) console.log(c.bold(`\n  Installed ${r.installed.length} ${kind}${r.installed.length === 1 ? '' : 's'}`) + c.grey(r.dest ? ` into ${r.dest}` : ''));
+    if (r.installed?.length) console.log('  ' + c.green(r.installed.join(', ')));
+    for (const x of r.failed ?? []) console.log(c.red(`  failed ${x.spec}: ${x.reason}`));
+    if (kind === 'mcp') console.log(c.grey('\n  MCP servers start when the model first calls one of their tools (new sessions pick up new servers).'));
+    if (kind === 'hook' || kind === 'setting') console.log(c.grey('\n  Hooks and settings apply to new sessions.'));
+    process.exit(r.failed?.length ? 1 : 0);
+  } catch (e) { die(e.message); }
+}
 
 if (cmd === 'skills') {
   const sub = (opts.positional.shift() || 'list').toLowerCase();
@@ -933,9 +954,11 @@ const HELP = [
   ['/memory [add …]', `show memory files, or add a note to ${MEMORY_FILE}`],
   ['/skills [new n]', 'list skills, or create one in .hierieschat/skills'],
   ['/skills add <list>', 'install skills from claude-code-templates (--bundle, --project, --force)'],
+  ['/add <npx line>', 'install any catalog component: skill, command, agent, mcp, hook, setting'],
   ['/<skill> [task]', 'run a skill directly, e.g. /frontend-design landing page'],
   ['/commands', 'list custom commands (.hierieschat/commands/*.md)'],
   ['/hooks', 'list configured hooks'],
+  ['/mcp', 'list configured MCP servers'],
   ['/config', 'show settings files and values'],
   ['/status', 'model, provider, context and rate usage'],
   ['/stats', 'tokens, cache hits, speed and retries for this session'],
@@ -978,7 +1001,7 @@ function terminalSetup() {
   line(c.grey('  Then restart HieriesChat. (Kitty, WezTerm, Ghostty and iTerm2 with CSI u already report Shift+Enter.)'));
 }
 
-/** Everything the "/" suggestion list can offer: built-ins, then custom commands and skills. */
+/** Everything the "/" suggestion list can offer: built-ins, then custom commands, skills and agent types. */
 function suggestionItems() {
   const items = [{ name: 'help', args: '', desc: 'all commands and shortcuts', kind: 'builtin' }];
   for (const [k, v] of HELP) {
@@ -989,6 +1012,7 @@ function suggestionItems() {
   const seen = new Set(items.map((i) => i.name));
   for (const x of session.commands?.values() ?? []) if (!seen.has(x.name)) { items.push({ name: x.name, args: '', desc: x.description, kind: 'command' }); seen.add(x.name); }
   for (const x of session.skills?.values() ?? []) if (!seen.has(x.name)) { items.push({ name: x.name, args: '<task>', desc: x.description, kind: 'skill' }); seen.add(x.name); }
+  for (const x of session.agentTypes?.values() ?? []) if (!x.builtin && !seen.has(x.name)) { items.push({ name: x.name, args: '<task>', desc: x.description, kind: 'agent' }); seen.add(x.name); }
   return items;
 }
 
@@ -1180,6 +1204,21 @@ async function command(input) {
       line(c.grey('\n  The model loads a skill by itself when a task matches; /<skill> [task] runs one directly.'));
       return;
     }
+    case '/add': {
+      // /add "<npx line>" — install any catalog component (skill, command, agent, mcp, hook, setting).
+      const target = /--project\b/.test(argText) ? 'project' : 'user';
+      busy = true;
+      controller = new AbortController();
+      try {
+        const r = await installComponent(argText, { cwd: session.cwd, target, force: /--force\b/.test(argText), signal: controller.signal, log: (l) => line(c.grey('  │ ' + truncate(l, cols() - 6))) });
+        if (r.installed?.length) line(c.green(`  Installed ${r.installed.length}: ` + r.installed.join(', ')) + c.grey(r.dest ? ` → ${r.dest}` : ''));
+        for (const x of r.failed ?? []) line(c.red(`  failed ${x.spec}: ${x.reason}`));
+        refreshSystemPrompt(session);
+        line(c.grey('  New sessions pick up commands, agents, MCP servers and hooks.'));
+      } catch (e) { line(c.red('  ' + String(e.message).slice(0, 800))); }
+      finally { busy = false; controller = null; }
+      return;
+    }
     case '/commands':
       if (!session.commands.size) { line(c.grey(`  No custom commands. Add Markdown files to ${path.join(projectDir(session.cwd), 'commands')} or ${path.join(HOME, 'commands')}.`)); return; }
       for (const x of session.commands.values()) line('  ' + c.accent(('/' + x.name).padEnd(24)) + c.grey(`[${x.scope}] `) + truncate(x.description, cols() - 42));
@@ -1192,6 +1231,13 @@ async function command(input) {
         line('  ' + c.accent(ev.padEnd(18)) + c.grey(h.matcher ? `[${h.matcher}] ` : '') + truncate(h.command ?? h.hooks?.map((x) => x.command).join(' && ') ?? '', cols() - 40));
       }
       if (!any) line(c.grey('  No hooks configured. Add a "hooks" section to settings.json (see README).'));
+      return;
+    }
+    case '/mcp': {
+      const servers = session.mcp ?? new Map();
+      if (!servers.size) { line(c.grey('  No MCP servers configured. Add "mcpServers" to .mcp.json or ~/.hierieschat/mcp.json, or: h-chat add "npx claude-code-templates@latest --mcp filesystem/filesystem-access"')); return; }
+      for (const [name, cfg] of servers) line('  ' + c.accent(name.padEnd(20)) + c.grey(truncate(`${cfg.command} ${cfg.args.join(' ')}`, cols() - 40)));
+      line(c.grey('\n  Servers start when the model first calls one of their tools (mcp__<server>__<tool>).'));
       return;
     }
     case '/config':

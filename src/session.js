@@ -12,6 +12,7 @@ import { loadCustomCommands, expandCommand } from './commands.js';
 import { runHooks } from './hooks.js';
 import { normalizeMode, DEFAULT_MODE } from './permissions.js';
 import { loadAgentTypes } from './agents.js';
+import { loadMcpConfigs } from './mcp.js';
 import { forcesPrompt, restoreAgents } from './forces.js';
 
 const toSet = (...lists) => new Set(lists.flat().flatMap((x) => String(x ?? '').split(/[,\s]+/)).filter(Boolean));
@@ -83,8 +84,9 @@ export function setModel(session, spec) {
 export function reloadContext(session) {
   session.memory = loadMemory(session.cwd);
   session.skills = loadSkills(session.cwd, session.settings);
-  session.commands = loadCustomCommands(session.cwd);
+  session.commands = loadCustomCommands(session.cwd, session.settings);
   session.agentTypes = loadAgentTypes(session.cwd, session.settings);
+  session.mcp = loadMcpConfigs(session.cwd); // servers connect on first use, not here
   session.snapshot = projectSnapshot(session.cwd, session.settings);
   session.readRoots = skillDirs(session.cwd, session.settings).map((d) => d.dir).filter((d) => fs.existsSync(d));
 }
@@ -159,7 +161,7 @@ export async function startSession(session) {
 }
 
 /**
- * Expand a non-built-in slash command: /init, a custom command, or /<skill-name>.
+ * Expand a non-built-in slash command: /init, a custom command, /<skill-name>, or /<agent-name>.
  * Returns { text, kind } or null if it isn't one of those.
  */
 export function expandSlash(session, input) {
@@ -169,13 +171,25 @@ export function expandSlash(session, input) {
   const args = m[2] ?? '';
   if (name === 'init') return { text: INIT_PROMPT + (args ? `\n\nExtra instructions: ${args}` : ''), kind: 'init' };
   const cmd = session.commands.get(name);
-  if (cmd) return { text: expandCommand(cmd, args), kind: 'command' };
+  if (cmd) return { text: expandCommand(cmd, args, session.cwd), kind: 'command' };
   const skill = session.skills.get(name);
   if (skill) {
     return {
       text: `Use the "${skill.name}" skill for this task. Its instructions are below; follow them.\n\n${renderSkill(skill, args)}` +
         (args ? '' : '\n\n(No task was given with the skill. Ask the user what they want to do with it.)'),
       kind: 'skill',
+    };
+  }
+  const agent = session.agentTypes?.get(name);
+  if (agent && !agent.builtin) {
+    const call = agent.rank === 'cavalry'
+      ? `send_cavalry with type "${agent.name}"`
+      : `send_infantry with type "${agent.name}" and access "${agent.access ?? 'read'}"`;
+    return {
+      text: args
+        ? `Delegate this task to the "${agent.name}" agent: call ${call}, giving it everything it needs (the goal, the relevant paths, and what "done" means; a writing soldier must be given the files it owns).\n\nTask: ${args}`
+        : `The user invoked the "${agent.name}" agent without a task. Ask them what they want it to do, then delegate with ${call}.`,
+      kind: 'agent',
     };
   }
   return null;
