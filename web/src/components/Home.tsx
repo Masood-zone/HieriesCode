@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Folder } from 'lucide-react';
 import { api, type Project } from '../api';
-import { CHANGELOG, BUILD_VERSION, hasUnseenRelease } from '../changelog';
+import { CHANGELOG, hasUnseenRelease } from '../changelog';
 import { LogoMark } from './Logo';
 import { OpenFolder } from './Sidebar';
 

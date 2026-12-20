@@ -4,6 +4,14 @@ export interface Release { version: string; date: string; summary: string; added
 
 export const CHANGELOG: Release[] = [
   {
+    version: '2.12.0', date: '2026-12-20',
+    summary: "What's new on the home page.",
+    added: [
+      "What's new: the home page now shows the latest release's changes after an update, with a link to the full changelog.",
+    ],
+    updated: [],
+  },
+  {
     version: '2.11.0', date: '2026-12-20',
     summary: 'The context7 agent: answers from live documentation.',
     added: [
