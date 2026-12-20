@@ -204,6 +204,7 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
     signal,
     ask: io.ask,
     select: io.select,
+    askQuestions: io.askQuestions,
     request: io.request,
     session,
     permissions: session.permissions,
@@ -463,7 +464,7 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
     }
     let res;
     try {
-      const forcesIo = { emit, request: io.request, ask: io.ask, select: io.select, stats, signal, callId };
+      const forcesIo = { emit, request: io.request, ask: io.ask, select: io.select, askQuestions: io.askQuestions, stats, signal, callId };
       if (name === 'task') res = await deploy(session, 'infantry', { ...args, access: 'read' }, forcesIo);
       else if (name === 'send_cavalry') res = await deploy(session, 'cavalry', args, forcesIo);
       else if (name === 'send_infantry') res = await deploy(session, 'infantry', args, forcesIo);

@@ -237,6 +237,7 @@ export async function deploy(parent, rank, args = {}, io = {}) {
       } : undefined,
       ask: serialized(io.ask, root),
       select: serialized(io.select, root),
+      askQuestions: serialized(io.askQuestions, root),
     };
 
     const task = rank === 'infantry' && access === 'write'
