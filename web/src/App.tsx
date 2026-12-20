@@ -93,10 +93,10 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
 
   const firstUser = state.items.find((i) => i.kind === 'user');
   const title = info?.title ?? (firstUser?.kind === 'user' && firstUser.text ? firstUser.text.split('\n')[0].replace(/\s+/g, ' ').slice(0, 80) : 'New session');
-  const waitingFor = state.pending.find((r) => r.type === 'permission_request') ?? state.pending.find((r) => r.type === 'plan_request');
+  const waitingFor = state.pending.find((r) => r.type === 'permission_request') ?? state.pending.find((r) => r.type === 'plan_request') ?? state.pending.find((r) => r.type === 'question_request');
   useAttention({
     title, running: state.running,
-    waiting: waitingFor ? (waitingFor.type === 'plan_request' ? 'plan' : 'approval') : null,
+    waiting: waitingFor ? (waitingFor.type === 'plan_request' ? 'plan' : waitingFor.type === 'question_request' ? 'question' : 'approval') : null,
     waitingText: waitingFor?.type === 'permission_request'
       ? (waitingFor.preview?.kind === 'command' ? waitingFor.preview.command : waitingFor.subject ? `${waitingFor.title}: ${waitingFor.subject}` : waitingFor.title)
       : undefined,
@@ -120,6 +120,7 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
   const modelSpec = state.model ?? info?.model ?? null;
   const permission = state.pending.find((r) => r.type === 'permission_request');
   const plan = state.pending.find((r) => r.type === 'plan_request');
+  const question = state.pending.find((r) => r.type === 'question_request');
   // No key for this session's provider: first run if no provider has one, else a banner (20e).
   const someKey = providers?.some((p) => !p.search && !p.local && p.hasKey) ?? false;
   const firstRun = needsKey && providers !== null && !someKey;
@@ -162,7 +163,7 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
         running={state.running && !plan} busy={s.sending || !!state.busy} queue={s.queue}
         mode={mode} model={modelName} history={history}
         disabled={editing ? 'Finish editing the message first — Esc in the edit box cancels' : needsKey ? 'Add a key for this model in Settings, or choose another model' : state.busy === 'compacting' ? 'Summarising older messages…' : null}
-        placeholder={plan ? 'Ask to refine the plan, or type a follow-up…' : state.stopped ? 'What should HieriesCode do instead?' : undefined}
+        placeholder={plan ? 'Ask to refine the plan, or type a follow-up…' : question ? 'Answer the questions above, or type a message to send after…' : state.stopped ? 'What should HieriesCode do instead?' : undefined}
         onModeChange={s.setMode} onOpenModel={() => setPicker(true)} onNewSession={newSession}
         onBtw={(q) => { api.btw(info.id, q).catch((e: unknown) => s.setSendError(e instanceof Error ? e.message : String(e))); }}
         onRewind={(pick) => (pick === 'undo' ? void undo() : setRewind(pick))}
@@ -242,7 +243,7 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
                   ? <RetryBanner until={state.activity.until} reason={state.activity.reason} provider={info?.provider?.name ?? null} skew={s.skew} />
                   : state.running && (
                     <StatusStrip activity={state.activity} turnStart={state.turnStart} outChars={state.outChars} skew={s.skew} forces={forcesSummary(state.agents, state.agentOrder)}
-                      waiting={permission ? 'Waiting for your approval…' : plan ? 'Waiting for you to approve the plan…' : null} />
+                      waiting={permission ? 'Waiting for your approval…' : plan ? 'Waiting for you to approve the plan…' : question ? 'Waiting for your answers…' : null} />
                   )}
                 {/* A permission card takes the composer's place until it is answered (screen 04). */}
                 {info && permission?.type === 'permission_request'
@@ -268,7 +269,7 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
       {rewind && info && <RewindDialog sessionId={info.id} pick={rewind} onClose={() => setRewind(null)} />}
       {shortcuts && <ShortcutsDialog onClose={() => setShortcuts(false)} />}
       {/* Tell screen readers when HieriesCode is waiting for an answer. */}
-      <div aria-live="assertive" className="sr-only">{permission ? `HieriesCode needs your approval: ${permission.title}` : plan ? 'The plan is ready for your review.' : ''}</div>
+      <div aria-live="assertive" className="sr-only">{permission ? `HieriesCode needs your approval: ${permission.title}` : plan ? 'The plan is ready for your review.' : question ? 'HieriesCode has questions for you.' : ''}</div>
     </div>
   );
 }

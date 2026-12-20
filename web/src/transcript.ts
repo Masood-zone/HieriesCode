@@ -1,6 +1,6 @@
 // Turns the session's event stream into what the page shows. Pure (times come from the events'
 // `at` stamps), so it is easy to test and a reload that replays the events rebuilds the same page.
-import type { AgentEvent, AgentRank, AgentState, AgentStats, ApprovalRequest, Mode, RateState, Todo, ToolDisplay, TurnStats } from './api';
+import type { AgentEvent, AgentRank, AgentState, AgentStats, ApprovalRequest, Mode, Question, RateState, Todo, ToolDisplay, TurnStats } from './api';
 
 export type Item =
   | { kind: 'user'; key: string; text: string; notes: string[]; at: number; expanded?: string | null }
@@ -15,6 +15,8 @@ export type Item =
   | { kind: 'compacted'; key: string; before: number; after: number }
   /** A proposed plan (screen 05). choice is set once it is answered: auto, manual or keep. */
   | { kind: 'plan'; key: string; id: string; markdown: string; file: string | null; choice: string | null }
+  /** An ask_user question set. choice is set once closed: answered or cancelled. */
+  | { kind: 'question'; key: string; id: string; questions: Question[]; choice: string | null }
   | { kind: 'footer'; key: string; stats: TurnStats }
   /** Files put back by a rewind or undo (20c). */
   | { kind: 'rewound'; key: string; label: string; files: string[]; turns: number; skipped: string[] };
@@ -78,7 +80,7 @@ export const initialState: State = {
 export const allItems = (s: State): Item[] => [...s.items, ...s.agentOrder.flatMap((id) => s.agents[id]?.items ?? [])];
 
 // Events that belong to the user's own conversation even when they mention an agent.
-const ROOT_EVENTS = new Set(['permission_request', 'plan_request', 'request_closed', 'agent_start', 'agent_status', 'agent_end', 'rate']);
+const ROOT_EVENTS = new Set(['permission_request', 'plan_request', 'question_request', 'request_closed', 'agent_start', 'agent_status', 'agent_end', 'rate']);
 
 /** An event from inside an agent: update that agent's own transcript. */
 function reduceAgent(s: State, e: AgentEvent & { agent: NonNullable<AgentEvent['agent']> }): State {
@@ -205,10 +207,17 @@ export function reduce(s: State, e: AgentEvent | typeof DISMISS_ASIDE): State {
         items: known ? s.items : append(s, { kind: 'plan', key: `p${e.id}`, id: e.id, markdown: e.planMarkdown, file: e.file, choice: null }, at),
       };
     }
+    case 'question_request': {
+      const known = s.items.some((it) => it.kind === 'question' && it.id === e.id);
+      return {
+        ...s, pending: [...s.pending.filter((p) => p.id !== e.id), e],
+        items: known ? s.items : append(s, { kind: 'question', key: `q${e.id}`, id: e.id, questions: e.questions, choice: null }, at),
+      };
+    }
     case 'request_closed':
       return {
         ...s, pending: s.pending.filter((p) => p.id !== e.id),
-        items: s.items.map((it) => (it.kind === 'plan' && it.id === e.id ? { ...it, choice: e.choice } : it)),
+        items: s.items.map((it) => ((it.kind === 'plan' || it.kind === 'question') && it.id === e.id ? { ...it, choice: e.choice } : it)),
       };
     case 'mode':
       return { ...s, mode: e.mode };
@@ -216,7 +225,8 @@ export function reduce(s: State, e: AgentEvent | typeof DISMISS_ASIDE): State {
       return { ...s, model: e.model };
     case 'turn_end': {
       const items = closeOpen(s.items, at).map((it) => (it.kind === 'tool' && it.endAt === null ? { ...it, endAt: at, summary: it.summary ?? 'Stopped' }
-        : it.kind === 'plan' && it.choice === null ? { ...it, choice: 'keep' } : it));
+        : it.kind === 'plan' && it.choice === null ? { ...it, choice: 'keep' }
+        : it.kind === 'question' && it.choice === null ? { ...it, choice: 'cancelled' } : it));
       const stopped = !!e.stats?.interrupted;
       const agents = Object.fromEntries(Object.entries(s.agents).map(([id, a]) => [id, isFinished(a.state) ? a : { ...a, state: 'stopped' as const, endAt: a.endAt ?? at }]));
       return {

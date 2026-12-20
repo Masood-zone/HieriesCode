@@ -4,6 +4,7 @@ import type { Todo } from '../api';
 import type { AgentNode, Item } from '../transcript';
 import { groupTurns, type Turn } from '../group';
 import { PlanCard } from './PlanCard';
+import { QuestionCard } from './QuestionCard';
 import { AnswerBlock, RewoundRow, SkillLoadedRow, CompactedDivider, ExploreRow, NoticeRow, TasksCard, ThinkingRow, TurnFooter, UserBlock } from './blocks';
 import { MessageEdit } from './MessageEdit';
 import { AgentsProvider, ToolOrAgent } from './Agents';
@@ -126,6 +127,7 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
                   case 'compacted': return <CompactedDivider key={b.key} item={it} />;
                   case 'rewound': return <RewoundRow key={b.key} item={it} />;
                   case 'plan': return <PlanCard key={b.key} item={it} sessionId={sessionId} waiting={pendingIds.includes(it.id)} />;
+                  case 'question': return <QuestionCard key={b.key} item={it} sessionId={sessionId} waiting={pendingIds.includes(it.id)} />;
                   case 'footer': return <div key={b.key}>{todos && <div className="mb-3"><TasksCard todos={todos} live={false} /></div>}<TurnFooter item={it} /></div>;
                   default: return null;
                 }
