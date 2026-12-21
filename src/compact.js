@@ -225,6 +225,42 @@ export function transcript(messages, maxChars) {
   return text;
 }
 
+// The summary request is retried this many times in all, each with a shorter transcript, when the
+// summarizer says it is too long. The transcript is never cut below MIN_SUMMARY_CHARS.
+const SUMMARY_ATTEMPTS = 4;
+const MIN_SUMMARY_CHARS = 20_000;
+
+const targetKey = (t) => `${t.provider?.id ?? t.provider?.name}:${t.model}`;
+const isMainModel = (session, t) => t.provider === session.provider && t.model === session.model;
+
+/**
+ * The context window of the model that writes the summary. An auxModel may have a smaller window
+ * than the main model; it never needs a larger one. Looked up once per model and session.
+ */
+async function summarizerWindow(session, target, mainWindow) {
+  if (isMainModel(session, target)) return mainWindow;
+  session._summarizerWindows ??= {};
+  const key = targetKey(target);
+  if (!(key in session._summarizerWindows)) {
+    let w = pinnedContextWindow(target.provider, target.model);
+    if (!w) {
+      const info = await fetchModelInfo(target.provider, target.model);
+      w = info?.context_window ?? info?.context_length ?? info?.max_input_tokens ?? null;
+    }
+    session._summarizerWindows[key] = Number(w) > 0 ? Number(w) : null;
+  }
+  return Math.min(mainWindow, session._summarizerWindows[key] ?? mainWindow);
+}
+
+/** Keep the window a summarizer's overflow error named, for the next compaction. */
+function rememberSummarizerWindow(session, target, real) {
+  if (isMainModel(session, target)) {
+    if (!session.settings?.contextWindow) session.contextWindow = real;
+  } else {
+    (session._summarizerWindows ??= {})[targetKey(target)] = real;
+  }
+}
+
 const SUMMARY_PROMPT = `You are compacting a long coding-assistant conversation so the work can continue in a fresh context.
 Write a summary that lets the assistant carry on seamlessly without the original messages. Include:
 1. The user's requests and goals, in their own words where it matters (quote key instructions).
@@ -255,28 +291,45 @@ export async function compactHistory(session, { signal, instructions = '', emit 
     ? `\n\nCurrent task list:\n${session.todos.map((t) => `- [${t.status}] ${t.content}`).join('\n')}`
     : '';
   const extra = instructions ? `\n\nAlso follow these instructions for the summary: ${instructions}` : '';
-  // Leave room for the summary itself: give the summarizer about half the window (in real tokens:
-  // a dense tokenizer fits fewer characters per token, so the cut scales with tokenRatio).
-  const text = transcript(older, Math.max(20_000, Math.floor((window * 2) / tokenRatio(session))));
-
   // A cheaper auxModel writes the summary when one is set; otherwise the main model does.
   const aux = resolveTarget(session.settings?.auxModel, session.providers, session.settings);
   const target = aux && !aux.error ? aux : { provider: session.provider, model: session.model, maxTokens: session.maxTokens };
+  // Leave room for the summary itself: give the summarizer about half its window (in real tokens:
+  // a dense tokenizer fits fewer characters per token, so the cut scales with tokenRatio).
+  const sumWindow = await summarizerWindow(session, target, window);
+  let maxChars = Math.max(MIN_SUMMARY_CHARS, Math.floor((sumWindow * 2) / tokenRatio(session)));
   resume?.('Compacting conversation');
   let reply;
   try {
-    reply = await streamChat({
-      provider: target.provider,
-      keys: keysFor(target.provider, session.providers, session.settings),
-      model: target.model,
-      messages: [
-        { role: 'system', content: SUMMARY_PROMPT },
-        { role: 'user', content: `<conversation>\n${text}\n</conversation>${todos}${extra}\n\nWrite the summary now.` },
-      ],
-      thinking: false,
-      maxTokens: Math.min(target.maxTokens || 8192, 8192),
-      signal,
-    });
+    for (let attempt = 1; ; attempt++) {
+      const text = transcript(older, maxChars);
+      try {
+        reply = await streamChat({
+          provider: target.provider,
+          keys: keysFor(target.provider, session.providers, session.settings),
+          model: target.model,
+          messages: [
+            { role: 'system', content: SUMMARY_PROMPT },
+            { role: 'user', content: `<conversation>\n${text}\n</conversation>${todos}${extra}\n\nWrite the summary now.` },
+          ],
+          thinking: false,
+          maxTokens: Math.min(target.maxTokens || 8192, 8192),
+          signal,
+        });
+        break;
+      } catch (e) {
+        // The summary request is itself too long (the window was a guess, the summarizer is a smaller
+        // auxModel, or its tokenizer is denser): cut the transcript to fit and try again, rather than
+        // giving up and leaving the conversation to overflow.
+        if (!isContextOverflow(e) || attempt >= SUMMARY_ATTEMPTS || text.length <= MIN_SUMMARY_CHARS) throw e;
+        const { window: real, prompt } = overflowSizes(e);
+        if (real) rememberSummarizerWindow(session, target, real);
+        // Aim for half the real window; without sizes in the error, halve.
+        const scale = real && prompt ? (real * 0.5) / prompt : 0.5;
+        maxChars = Math.max(MIN_SUMMARY_CHARS, Math.floor(text.length * Math.min(scale, 0.5)));
+        emit({ type: 'notice', level: 'info', text: `The summary request was too long for ${target.model}; retrying with a shorter transcript (~${Math.round(maxChars / 1000)}k characters).` });
+      }
+    }
   } finally {
     pause?.();
   }

@@ -814,3 +814,65 @@ test('context estimate counts images and leaves room for max_tokens', async () =
   assert.ok(await shouldCompact({ messages, settings: {}, contextWindow: 128_000, maxTokens: 65_536 }));
   assert.ok(!(await shouldCompact({ messages, settings: {}, contextWindow: 128_000, maxTokens: 8_192 })));
 });
+
+test('compaction: a summary request that overflows is retried with a shorter transcript', async () => {
+  const { compactHistory } = await import('../src/compact.js');
+  const http = await import('node:http');
+  const sizes = [];
+  let limit = 100_000; // characters of request body the fake NIM accepts
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      sizes.push(body.length);
+      if (body.length > limit) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: { message: `The decoder prompt (length ${Math.round(body.length / 3)}) is longer than the maximum model length of 40000.` } }));
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: 'SUMMARY' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const provider = { id: 'test', name: 'Test', baseUrl, apiKey: 'k', available: true, models: ['m'] };
+  const filler = 'z'.repeat(400_000);
+  const fresh = (extra = {}) => ({
+    provider, providers: { test: provider }, settings: {}, model: 'm', maxTokens: 1000, contextWindow: 1_000_000, todos: [],
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'build a page' },
+      { role: 'assistant', content: filler },
+      { role: 'user', content: 'more ' + filler },
+      { role: 'assistant', content: 'recent reply' },
+      { role: 'user', content: 'latest question' },
+    ],
+    ...extra,
+  });
+  try {
+    // Main model: the first try is refused, the second fits, and the real window is kept.
+    const events = [];
+    const s1 = fresh();
+    const r = await quiet(() => compactHistory(s1, { emit: (e) => events.push(e) }));
+    assert.ok(r && r.after < r.before);
+    assert.equal(sizes.length, 2);
+    assert.ok(sizes[1] < limit && sizes[1] < sizes[0]);
+    assert.equal(s1.contextWindow, 40000);
+    assert.match(s1.messages[1].content, /SUMMARY/);
+    assert.ok(events.some((e) => e.type === 'notice' && /too long/.test(e.text)));
+
+    // An auxModel with a smaller declared window gets a transcript sized for it from the start.
+    sizes.length = 0;
+    const small = { ...provider, id: 'small', contextWindows: { tiny: 20_000 }, models: ['tiny'] };
+    const s2 = fresh({ providers: { test: provider, small }, settings: { auxModel: 'small:tiny' } });
+    await quiet(() => compactHistory(s2));
+    assert.equal(sizes.length, 1);
+    assert.ok(sizes[0] < 60_000);
+
+    // A summarizer that never fits: give up after a bounded number of tries, with the provider's error.
+    sizes.length = 0;
+    limit = 0;
+    await assert.rejects(quiet(() => compactHistory(fresh())), /maximum model length/);
+    assert.ok(sizes.length >= 2 && sizes.length <= 4);
+  } finally { server.close(); }
+});
