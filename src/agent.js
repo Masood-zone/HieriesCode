@@ -39,6 +39,8 @@ import { deploy, resetTurnCount } from './forces.js';
 import { agentKeys } from './keys.js';
 import { createStuckDetector } from './stuck.js';
 import { supportsVision } from './attachments.js';
+import { prepareImages, imagesOf } from './images.js';
+import { describeImages, visionTarget } from './vision.js';
 
 export { replyLimit };
 
@@ -238,6 +240,35 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
   const fallback = settingTarget(session, 'fallbackModel', emit);
   let active = null; // the fallback target once the main model has failed this turn
   let compactFailed = false;
+  // Images: models that failed a request with images this session get descriptions instead.
+  session._noVision ??= new Set();
+  const specOf = (t) => `${t.provider?.id}:${t.model}`;
+  const visionFor = (t) => supportsVision(t.provider, t.model) && !session._noVision.has(specOf(t));
+  const hasImages = () => imagesOf(session.messages).length > 0;
+  /** Before a request: shrink the images that go as pictures, or describe them for a model that can't take them. */
+  const readyImages = async (t) => {
+    if (!hasImages()) return;
+    if (visionFor(t)) await prepareImages(session.messages);
+    else if (await describeImages(session, visionTarget(session, t), { signal, emit })) save();
+  };
+  /**
+   * A request with images failed: most likely the images (a model that can't read them, or a payload
+   * the server won't take). Mark the model text-only for this session, describe the images, and tell
+   * the caller to try once more without them. False when the failure isn't about images.
+   */
+  const imageFallback = async (e, t, step) => {
+    if (isAbort(e) || isContextOverflow(e) || (e.partial && e.partial.length)) return false;
+    if (!hasImages() || !visionFor(t)) return false;
+    const status = Number(e.status) || 0;
+    if (!(status >= 400 && status < 600) || [401, 403, 429].includes(status)) return false;
+    session._noVision.add(specOf(t));
+    emit({ type: 'reply_end' });
+    emit({ type: 'notice', level: 'warn', text: `${t.model} failed with the attached image${imagesOf(session.messages).length === 1 ? '' : 's'} (HTTP ${status}). Sending ${imagesOf(session.messages).length === 1 ? 'it' : 'them'} as a text description instead.` });
+    await readyImages(t);
+    emit({ type: 'request_start', step });
+    stats.requests++;
+    return true;
+  };
   let wroteFiles = false; // since the last verify run
   const sinceVerify = new Set(); // files changed since the last verify run (relative paths)
   const changedFiles = new Set(); // files changed this turn
@@ -298,8 +329,11 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
           settings,
           maxTokens: t.maxTokens,
           idleMs: idleMs(session),
-          // With a fallback model ready, don't sit through many minutes of "model busy" retries.
-          busyRetries: fallback && !active ? 2 : undefined,
+          vision: visionFor(t),
+          // With a fallback model ready, don't sit through many minutes of "model busy" retries. With
+          // pictures in the request, a 503 is more likely the images than a busy model: fail fast so
+          // imageFallback can resend them as text.
+          busyRetries: hasImages() && visionFor(t) ? 1 : fallback && !active ? 2 : undefined,
           signal,
           on: {
             onRetry: (seconds, reason) => { stats.retries++; totals.retries++; emit({ type: 'retry', seconds, reason }); },
@@ -313,7 +347,13 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
       // for the rest of this turn (the next turn starts on the main model again).
       const request = async () => {
         try {
-          return await sendTo(target);
+          await readyImages(target);
+          try {
+            return await sendTo(target);
+          } catch (e) {
+            if (!(await imageFallback(e, target, step))) throw e;
+            return await sendTo(target);
+          }
         } catch (e) {
           if (isAbort(e) || active || !fallback || !fallbackWorthy(e) || (e.partial && e.partial.length)) throw e;
           active = fallback;
@@ -323,6 +363,7 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
           emit({ type: 'notice', level: 'warn', text: `${target.spec ?? session.modelSpec} failed (${String(e.message).slice(0, 160)}). Using the fallback model ${stats.fallback} for the rest of this turn.` });
           emit({ type: 'request_start', step });
           stats.requests++;
+          await readyImages(active);
           return await sendTo(active);
         }
       };
@@ -440,7 +481,8 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
 
     let stop = false;
     const renders = []; // screenshots from render_page, shown to the model after this reply's results
-    const vision = () => { const t = active ?? { provider: session.provider, model: session.model }; return supportsVision(t.provider, t.model); };
+    // Screenshots go to a model that reads images, or to one a vision model can describe them for.
+    const vision = () => { const t = active ?? { provider: session.provider, model: session.model }; return visionFor(t) || !!visionTarget(session, t); };
     for (const p of parsed) {
       if (stale()) return true;
       const { call, name } = p;

@@ -12,6 +12,7 @@
 // The rest of the app keeps OpenAI-style messages; they are converted here.
 import fs from 'node:fs';
 import { dataUrl } from './attachments.js';
+import { MAX_IMAGES_SENT } from './images.js';
 import { acquire } from './ratelimit.js';
 
 let sdk;
@@ -77,6 +78,13 @@ export function toAnthropic(messages) {
   const out = [];
   let pendingResults = null;
   const flush = () => { if (pendingResults) { out.push({ role: 'user', content: pendingResults }); pendingResults = null; } };
+  // Only the most recent images go as pictures (see images.js); older ones are named in a note.
+  let pictureBudget = MAX_IMAGES_SENT;
+  const pictures = new Map();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const n = messages[i].role === 'user' ? messages[i].images?.length ?? 0 : 0;
+    if (n) { pictures.set(messages[i], Math.min(n, pictureBudget)); pictureBudget = Math.max(0, pictureBudget - n); }
+  }
   for (const m of messages) {
     if (m.role === 'system') {
       if (!out.length) { system.push(textOf(m.content)); continue; }
@@ -97,7 +105,9 @@ export function toAnthropic(messages) {
         if (data) blocks.push({ type: 'document', source: { type: 'base64', media_type: doc.mime ?? 'application/pdf', data } });
         else blocks[0].text += `\n\n[document no longer available: ${doc.path}]`;
       }
-      for (const img of m.images ?? []) {
+      const firstPicture = (m.images?.length ?? 0) - (pictures.get(m) ?? 0);
+      for (const [k, img] of (m.images ?? []).entries()) {
+        if (k < firstPicture) { blocks[0].text += `\n\n[earlier image ${img.path} is not sent again to keep the request small]`; continue; }
         const url = dataUrl(img);
         const match = url && /^data:([^;]+);base64,(.*)$/s.exec(url);
         if (match) blocks.push({ type: 'image', source: { type: 'base64', media_type: match[1], data: match[2] } });

@@ -4,6 +4,19 @@ export interface Release { version: string; date: string; summary: string; added
 
 export const CHANGELOG: Release[] = [
   {
+    version: '2.14.0', date: '2026-12-21',
+    summary: 'Pasting images no longer ends in "503 Service Unavailable".',
+    added: [
+      'Images are scaled down before they are sent: at most 1568 px on the longer side, re-encoded, and cached. Your file is not changed. Requests with screenshots or photos are many times smaller.',
+      'visionModel: a vision model (NVIDIA Nemotron VL by default) describes images in text for models that can\'t read them, once per image. render_page screenshots are described too.',
+    ],
+    updated: [
+      'If a request with images fails (for example a 503 from NVIDIA NIM), it is retried once instead of up to seven times, then sent with image descriptions, and that model gets descriptions for the rest of the session.',
+      'Only the 8 most recent images are sent as pictures; older ones are named with their path, so long conversations with many screenshots stay small.',
+      'Videos stay attached by path, so the agent can use its tools on them; they are never sent as pictures.',
+    ],
+  },
+  {
     version: '2.13.1', date: '2026-12-21',
     summary: 'Long conversations no longer stop with a "prompt is longer than the maximum model length" error.',
     added: [],
