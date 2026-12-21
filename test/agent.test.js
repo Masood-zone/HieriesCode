@@ -394,3 +394,56 @@ test('self-review runs once after a normal turn that changed files, not after qu
   await runTurn(talk, 'explain how the review works', {});
   assert.ok(!talk.messages.some((m) => /<self-review>/.test(m.content ?? '')), 'no files changed, no review');
 });
+
+// ── render_page ─────────────────────────────────────────────────────────────
+test('render_page without Playwright says so and suggests reasoning from the CSS', async () => {
+  fs.writeFileSync(path.join(project, 'page.html'), '<!doctype html><title>x</title><p>hi</p>');
+  process.env.HIERIES_NO_PLAYWRIGHT = '1';
+  try {
+    const ctx = { cwd: project, permissions: { mode: 'auto', allow: new Set(), deny: new Set() } };
+    const r = await runTool('render_page', { target: 'page.html' }, ctx);
+    assert.ok(!r.isError);
+    assert.match(r.result, /Playwright is not installed/);
+    assert.equal(r.images, undefined);
+    const outside = await runTool('render_page', { target: '../elsewhere.html' }, ctx);
+    assert.equal(outside.isError, true);
+  } finally { delete process.env.HIERIES_NO_PLAYWRIGHT; }
+});
+
+const { loadPlaywright } = await import('../src/renderpage.js');
+const havePlaywright = !!(await loadPlaywright(project));
+
+test('render_page screenshots each width, reports findings, and the model gets the images', { skip: !havePlaywright && 'Playwright not installed' }, async () => {
+  fs.writeFileSync(path.join(project, 'wide.html'), '<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="wide.css">' +
+    '<h1>Signup</h1><input id="e" type="email"><img src="missing.png"><div class="wide">too wide</div>');
+  fs.writeFileSync(path.join(project, 'wide.css'), '.wide { width: 900px; }');
+  reset((pp, i) => (i === 0 ? { calls: [['render_page', { target: 'wide.html', widths: [375, 1280] }]] } : { content: 'looked' }));
+  const s = session({ selfReview: false });
+  const events = [];
+  await runTurn(s, 'check the page', { emit: (e) => events.push(e) });
+  const result = events.find((e) => e.type === 'tool_result' && e.name === 'render_page');
+  assert.equal(result.display.kind, 'screenshot');
+  assert.deepEqual(result.display.shots.map((x) => x.width), [375, 1280]);
+  for (const shot of result.display.shots) assert.ok(fs.statSync(shot.path).size > 1000, 'a real PNG');
+  assert.match(result.content, /375px:[\s\S]*horizontal scroll: page is \d+px wider/);
+  assert.match(result.content, /inputs without a label: input#e/);
+  assert.match(result.content, /images without alt/);
+  assert.match(result.content, /missing\.png \(HTTP 404\)/);
+  // The tool message is text; the screenshots follow as a user message the model can see.
+  const i = s.messages.findIndex((m) => m.role === 'tool' && /The screenshots follow/.test(m.content));
+  assert.ok(i > 0);
+  const pics = s.messages[i + 1];
+  assert.equal(pics.role, 'user');
+  assert.match(pics.content, /^<render>/);
+  assert.equal(pics.images.length, 2);
+  const sent = bodies[1].messages.find((m) => m.role === 'user' && Array.isArray(m.content));
+  assert.ok(sent.content.some((part) => part.type === 'image_url' && part.image_url.url.startsWith('data:image/png;base64,')));
+
+  // A model that can't read images gets the findings only.
+  reset((pp, k) => (k === 0 ? { calls: [['render_page', { target: 'wide.html', widths: [375] }]] } : { content: 'ok' }));
+  const blind = session({ selfReview: false });
+  blind.provider.modelOptions = { m: { vision: false } };
+  await runTurn(blind, 'check the page', {});
+  assert.ok(!blind.messages.some((m) => m.images));
+  assert.match(blind.messages.find((m) => m.role === 'tool').content, /can't read images/);
+});

@@ -500,6 +500,15 @@ export async function startServer(opts = {}) {
 
     if (m === 'GET' && parts[0] === 'health') return send(res, 200, { ok: true, cwd, version: runningVersion });
 
+    // Screenshots render_page saved (only those files, by name), for the thumbnails in a tool row.
+    if (m === 'GET' && parts[0] === 'screenshots' && parts.length === 2) {
+      if (!/^render-[a-z0-9]+-\d{3,4}\.png$/.test(parts[1])) throw new HttpError(404, 'Not found.');
+      let data;
+      try { data = fs.readFileSync(path.join(IMAGES_DIR, parts[1])); } catch { throw new HttpError(404, 'Not found.'); }
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=86400', 'Content-Length': data.length });
+      return res.end(data);
+    }
+
     if (m === 'GET' && parts[0] === 'events' && parts.length === 1) {
       return events(req, res, entryFor(url.searchParams.get('session')));
     }
@@ -1236,7 +1245,7 @@ export function replayEvents(messages, agents = []) {
   for (const m of messages) {
     if (m.role === 'user') {
       const raw = typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.filter((x) => x?.type === 'text').map((x) => x.text).join('\n') : String(m.content?.text ?? '');
-      if (/^<verify>/.test(raw.trim())) continue; // the post-edit check talking to the model
+      if (/^<(verify|self-review|render)>/.test(raw.trim())) continue; // the agent loop talking to the model (check, self-review, screenshots)
       const notes = [...raw.matchAll(/<file path="([^"]+)"/g)].map((x) => `Attached ${x[1]}`)
         .concat([...raw.matchAll(/<attachment name="([^"]+)"[^>]*?(?: info="([^"]*)")?>/g)].map((x) => `Attached ${x[1]}${x[2] ? ` (${x[2]})` : ''}`));
       const text = raw.replace(/<system-note>[\s\S]*?<\/system-note>/g, '').replace(/\n*<(file|folder|attachment)\b[\s\S]*?<\/\1>/g, '').trim();

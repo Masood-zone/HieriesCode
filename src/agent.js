@@ -38,6 +38,7 @@ import { beginTurn, endTurn } from './checkpoint.js';
 import { deploy, resetTurnCount } from './forces.js';
 import { agentKeys } from './keys.js';
 import { createStuckDetector } from './stuck.js';
+import { supportsVision } from './attachments.js';
 
 export { replyLimit };
 
@@ -430,6 +431,8 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
     }
 
     let stop = false;
+    const renders = []; // screenshots from render_page, shown to the model after this reply's results
+    const vision = () => { const t = active ?? { provider: session.provider, model: session.model }; return supportsVision(t.provider, t.model); };
     for (const p of parsed) {
       if (stale()) return true;
       const { call, name } = p;
@@ -471,6 +474,11 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
         res = { ...res, result: `${res.result}\n\n${stuckNote}` };
         emit({ type: 'notice', level: 'info', text: 'Repeating itself: asked the model to step back and try a different approach' });
       }
+      // Tool results are text: screenshots reach the model as a user message after this reply's results.
+      if (res.images?.length) {
+        if (vision()) { renders.push({ target: String(p.args.target ?? ''), images: res.images }); res = { ...res, result: `${res.result}\nThe screenshots follow in the next message.` }; }
+        else res = { ...res, result: `${res.result}\n(This model can't read images, so the screenshots were not sent: rely on the findings above.)` };
+      }
       emit({ type: 'tool_result', id: call.id, name, summary: res.summary, isError: !!res.isError, content: String(res.result), ...(res.display ? { display: res.display } : {}) });
       session.messages.push({ role: 'tool', tool_call_id: call.id, content: String(res.result) });
       if (!res.isError && WRITE_TOOLS.has(name)) {
@@ -485,6 +493,14 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
       }
       if (res.finalText) stats.result = res.finalText;
       if (res.stopTurn) stop = true;
+    }
+    if (renders.length && !stop && !stale()) {
+      const what = renders.map((r) => `${r.target} (${r.images.length} screenshot${r.images.length === 1 ? '' : 's'}, narrowest width first)`).join('; ');
+      session.messages.push({
+        role: 'user',
+        content: `<render>\nScreenshots from render_page: ${what}. Look for layout, spacing, alignment, wrapping, overflow and contrast problems; fix what you find and render again (at most 3 rounds).\n</render>`,
+        images: renders.flatMap((r) => r.images),
+      });
     }
     return stop;
   }
