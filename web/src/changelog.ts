@@ -4,6 +4,16 @@ export interface Release { version: string; date: string; summary: string; added
 
 export const CHANGELOG: Release[] = [
   {
+    version: '2.13.1', date: '2026-12-21',
+    summary: 'Long conversations no longer stop with a "prompt is longer than the maximum model length" error.',
+    added: [],
+    updated: [
+      'When NVIDIA NIM (or another vLLM-based server) says the conversation is too long, the agent now compacts it and tries again instead of stopping. It also keeps the real context size the error reports.',
+      'The context meter is closer to the truth: it learns how many tokens your model really counts, includes pasted images, screenshots and attached documents, and leaves room for the model\'s reply.',
+      'If the summary written during compaction is itself too long for the model, it is retried with a shorter transcript instead of giving up.',
+    ],
+  },
+  {
     version: '2.13.0', date: '2026-12-21',
     summary: 'Works like a senior engineer: understands first, checks its work, and looks at what it builds.',
     added: [

@@ -783,3 +783,96 @@ test('bundled commands and agents load at the lowest priority', async () => {
   fs.writeFileSync(path.join(dir, '.hierieschat', 'commands', 'todo.md'), 'mine');
   assert.equal(loadCustomCommands(dir, settings).get('todo').scope, 'project');
 });
+
+test('context overflow: NVIDIA NIM / vLLM errors are recognized and their sizes learned', async () => {
+  const { isContextOverflow, overflowSizes, learnFromOverflow, currentTokens, shouldCompact } = await import('../src/compact.js');
+  const nim = new Error('NVIDIA NIM: The decoder prompt (length 1119382) is longer than the maximum model length of 1048576. Make sure that `max_model_len` is no smaller than the number of text tokens plus multimodal tokens.');
+  assert.ok(isContextOverflow(nim));
+  assert.deepEqual(overflowSizes(nim), { window: 1048576, prompt: 1119382 });
+  assert.deepEqual(overflowSizes(new Error("This model's maximum context length is 32768 tokens. However, you requested 40000 tokens (35000 in the messages, 5000 in the completion).")), { window: 32768, prompt: 35000 });
+  assert.deepEqual(overflowSizes(new Error('prompt is too long: 210000 tokens > 200000 maximum')), { window: 200000, prompt: 210000 });
+
+  // The estimate said ~half of what NIM counted: after the error, checks use the real figures.
+  const messages = [{ role: 'system', content: 'sys' }];
+  for (let i = 0; i < 6; i++) messages.push({ role: i % 2 ? 'assistant' : 'user', content: 'x'.repeat(400_000) });
+  const session = { messages, settings: {} };
+  learnFromOverflow(session, nim, 600_000);
+  assert.equal(session.contextWindow, 1048576);
+  assert.ok(session.tokenRatio > 1.8);
+  assert.ok(currentTokens(session) >= 1119382);
+  assert.ok(await shouldCompact(session));
+});
+
+test('context estimate counts images and leaves room for max_tokens', async () => {
+  const { estimateTokens, IMAGE_TOKENS, shouldCompact } = await import('../src/compact.js');
+  const plain = estimateTokens([{ role: 'user', content: 'look' }]);
+  const withImages = estimateTokens([{ role: 'user', content: 'look', images: [{ path: '/a.png' }, { path: '/b.png' }] }]);
+  assert.ok(withImages - plain >= 2 * IMAGE_TOKENS - 20);
+  // 128k window, 64k replies: 80% (102k) of history plus a 64k reply would not fit, so compact at 64k.
+  const messages = [{ role: 'system', content: 's' }];
+  for (let i = 0; i < 4; i++) messages.push({ role: i % 2 ? 'assistant' : 'user', content: 'y'.repeat(70_000) });
+  assert.ok(await shouldCompact({ messages, settings: {}, contextWindow: 128_000, maxTokens: 65_536 }));
+  assert.ok(!(await shouldCompact({ messages, settings: {}, contextWindow: 128_000, maxTokens: 8_192 })));
+});
+
+test('compaction: a summary request that overflows is retried with a shorter transcript', async () => {
+  const { compactHistory } = await import('../src/compact.js');
+  const http = await import('node:http');
+  const sizes = [];
+  let limit = 100_000; // characters of request body the fake NIM accepts
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      sizes.push(body.length);
+      if (body.length > limit) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: { message: `The decoder prompt (length ${Math.round(body.length / 3)}) is longer than the maximum model length of 40000.` } }));
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: 'SUMMARY' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const provider = { id: 'test', name: 'Test', baseUrl, apiKey: 'k', available: true, models: ['m'] };
+  const filler = 'z'.repeat(400_000);
+  const fresh = (extra = {}) => ({
+    provider, providers: { test: provider }, settings: {}, model: 'm', maxTokens: 1000, contextWindow: 1_000_000, todos: [],
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'build a page' },
+      { role: 'assistant', content: filler },
+      { role: 'user', content: 'more ' + filler },
+      { role: 'assistant', content: 'recent reply' },
+      { role: 'user', content: 'latest question' },
+    ],
+    ...extra,
+  });
+  try {
+    // Main model: the first try is refused, the second fits, and the real window is kept.
+    const events = [];
+    const s1 = fresh();
+    const r = await quiet(() => compactHistory(s1, { emit: (e) => events.push(e) }));
+    assert.ok(r && r.after < r.before);
+    assert.equal(sizes.length, 2);
+    assert.ok(sizes[1] < limit && sizes[1] < sizes[0]);
+    assert.equal(s1.contextWindow, 40000);
+    assert.match(s1.messages[1].content, /SUMMARY/);
+    assert.ok(events.some((e) => e.type === 'notice' && /too long/.test(e.text)));
+
+    // An auxModel with a smaller declared window gets a transcript sized for it from the start.
+    sizes.length = 0;
+    const small = { ...provider, id: 'small', contextWindows: { tiny: 20_000 }, models: ['tiny'] };
+    const s2 = fresh({ providers: { test: provider, small }, settings: { auxModel: 'small:tiny' } });
+    await quiet(() => compactHistory(s2));
+    assert.equal(sizes.length, 1);
+    assert.ok(sizes[0] < 60_000);
+
+    // A summarizer that never fits: give up after a bounded number of tries, with the provider's error.
+    sizes.length = 0;
+    limit = 0;
+    await assert.rejects(quiet(() => compactHistory(fresh())), /maximum model length/);
+    assert.ok(sizes.length >= 2 && sizes.length <= 4);
+  } finally { server.close(); }
+});

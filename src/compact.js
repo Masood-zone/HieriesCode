@@ -1,6 +1,7 @@
 // Conversation compaction: when the history gets close to the model's context window, the
 // older part is replaced by a model-written summary so a long task can keep going.
 // Used automatically by the agent loop (agent.js) and on demand by /compact.
+import fs from 'node:fs';
 import { streamChat, fetchModelInfo } from './api.js';
 import { keysFor, pinnedContextWindow, resolveTarget } from './providers.js';
 
@@ -14,9 +15,84 @@ const KEEP_RECENT_SHARE = 0.15;
 // Each tool result is cut to this many characters in the text the summarizer reads.
 const TOOL_RESULT_CHARS = 2_000;
 
-/** Rough token count of a message list (about 4 characters per token). */
+// Images and documents are kept in the history as file paths and only expanded when a request is
+// sent (api.js sanitize), so the text of the history says nothing about their size. Count them here.
+/** Tokens one image is assumed to cost. Vision models charge ~1-5k for a screenshot; err high. */
+export const IMAGE_TOKENS = 3_000;
+/** Characters of a document's extracted text that are sent (see documentText in api.js). */
+const DOCUMENT_CHARS = 100_000;
+
+function attachmentTokens(m) {
+  let n = (m.images?.length ?? 0) * IMAGE_TOKENS;
+  for (const d of m.documents ?? []) {
+    let size = DOCUMENT_CHARS;
+    try { size = Math.min(fs.statSync(d.textPath).size, DOCUMENT_CHARS); } catch { /* assume the cap */ }
+    n += Math.round(size / 4);
+  }
+  // Images already inlined as content parts are counted by their base64 length below, which is far
+  // more than they cost: swap that for the per-image figure.
+  if (Array.isArray(m.content)) {
+    for (const part of m.content) {
+      const url = part?.image_url?.url;
+      if (typeof url === 'string') n += IMAGE_TOKENS - Math.round(url.length / 4);
+    }
+  }
+  return n;
+}
+
+/** Rough token count of a message list (about 4 characters per token, plus images and documents). */
 export function estimateTokens(messages) {
-  return Math.round(JSON.stringify(messages).length / 4);
+  let n = JSON.stringify(messages).length / 4;
+  for (const m of messages) if (m && (m.images || m.documents || Array.isArray(m.content))) n += attachmentTokens(m);
+  return Math.max(0, Math.round(n));
+}
+
+/**
+ * How many real tokens one estimated token is for this session's model. Learned from the provider's
+ * usage report: it covers what the estimate misses (dense tokenizers on code or non-Latin text,
+ * tool schemas, how the model really prices images). 1 until the first reply.
+ */
+export const tokenRatio = (session) => session.tokenRatio || 1;
+
+/** Learn tokenRatio from a request whose history was estimated at `sentEstimate` and cost `promptTokens`. */
+export function calibrate(session, sentEstimate, promptTokens) {
+  if (!(sentEstimate > 1000) || !(promptTokens > 0)) return; // too small to say anything
+  session.tokenRatio = Math.min(4, Math.max(0.5, promptTokens / sentEstimate));
+}
+
+/**
+ * The sizes a context-overflow error names, when it names them:
+ * { window, prompt } in tokens, either possibly null. Knows vLLM / NVIDIA NIM, OpenAI-style
+ * and Anthropic-style messages.
+ */
+export function overflowSizes(e) {
+  const msg = String(e?.message ?? '');
+  const num = (re) => { const m = re.exec(msg); return m ? Number(m[1].replace(/[,_]/g, '')) : null; };
+  const window =
+    num(/maximum model length (?:of |is )?([\d,_]+)/i) ??          // vLLM / NIM: "...the maximum model length of 1048576"
+    num(/max_model_len[^\d]{0,20}([\d,_]+)/i) ??
+    num(/maximum context length is ([\d,_]+)/i) ??                  // OpenAI / vLLM: "maximum context length is 32768 tokens"
+    num(/context window (?:of |is )?([\d,_]+)/i) ??
+    num(/>\s*([\d,_]+)\s*maximum/i);                                // Anthropic: "prompt is too long: 210000 tokens > 200000 maximum"
+  const prompt =
+    num(/prompt \(length ([\d,_]+)\)/i) ??                         // vLLM / NIM: "The decoder prompt (length 1119382)"
+    num(/\(([\d,_]+) in the messages/i) ??                          // OpenAI: "(35000 in the messages, 5000 in the completion)"
+    num(/too long: ([\d,_]+) tokens/i);
+  return { window: window > 0 ? window : null, prompt: prompt > 0 ? prompt : null };
+}
+
+/**
+ * After a context-overflow error: take the real window and prompt size from the message, so the
+ * next check uses true numbers instead of the guess that let the request overflow.
+ */
+export function learnFromOverflow(session, e, sentEstimate) {
+  const { window, prompt } = overflowSizes(e);
+  if (window && !session.settings?.contextWindow) session.contextWindow = window;
+  if (prompt) {
+    session.contextTokens = Math.max(session.contextTokens || 0, prompt);
+    if (sentEstimate) calibrate(session, sentEstimate, prompt);
+  }
+  return { window, prompt };
 }
 
 /** The model's context window, asking the provider once if nobody has yet. */
@@ -36,9 +112,18 @@ export async function contextWindowOf(session) {
 
 export const autoCompactEnabled = (session) => session.settings?.autoCompact !== false && process.env.HIERIES_AUTO_COMPACT !== '0';
 
-/** How full the context is: the larger of the last reported usage and an estimate of the history. */
+/** How full the context is: the larger of the last reported usage and a calibrated estimate of the history. */
 export function currentTokens(session) {
-  return Math.max(session.contextTokens || 0, estimateTokens(session.messages));
+  return Math.max(session.contextTokens || 0, Math.round(estimateTokens(session.messages) * tokenRatio(session)));
+}
+
+/**
+ * The fill level at which to act: `share` of the window, but never so high that the reply's
+ * max_tokens no longer fits (vLLM and OpenAI refuse prompt + max_tokens > window).
+ */
+function limitFor(session, window, share) {
+  const reserve = Math.min(Number(session.maxTokens) || 0, window * 0.5);
+  return Math.min(window * share, window - reserve);
 }
 
 // ── Clearing old tool output ────────────────────────────────────────────────
@@ -95,7 +180,7 @@ export async function shouldCompact(session) {
   if (session.messages.length < 4) return false;
   const window = await contextWindowOf(session);
   const share = Number(session.settings?.autoCompactThreshold) || DEFAULT_COMPACT_THRESHOLD;
-  return currentTokens(session) >= window * share;
+  return currentTokens(session) >= limitFor(session, window, share);
 }
 
 /**
@@ -140,6 +225,42 @@ export function transcript(messages, maxChars) {
   return text;
 }
 
+// The summary request is retried this many times in all, each with a shorter transcript, when the
+// summarizer says it is too long. The transcript is never cut below MIN_SUMMARY_CHARS.
+const SUMMARY_ATTEMPTS = 4;
+const MIN_SUMMARY_CHARS = 20_000;
+
+const targetKey = (t) => `${t.provider?.id ?? t.provider?.name}:${t.model}`;
+const isMainModel = (session, t) => t.provider === session.provider && t.model === session.model;
+
+/**
+ * The context window of the model that writes the summary. An auxModel may have a smaller window
+ * than the main model; it never needs a larger one. Looked up once per model and session.
+ */
+async function summarizerWindow(session, target, mainWindow) {
+  if (isMainModel(session, target)) return mainWindow;
+  session._summarizerWindows ??= {};
+  const key = targetKey(target);
+  if (!(key in session._summarizerWindows)) {
+    let w = pinnedContextWindow(target.provider, target.model);
+    if (!w) {
+      const info = await fetchModelInfo(target.provider, target.model);
+      w = info?.context_window ?? info?.context_length ?? info?.max_input_tokens ?? null;
+    }
+    session._summarizerWindows[key] = Number(w) > 0 ? Number(w) : null;
+  }
+  return Math.min(mainWindow, session._summarizerWindows[key] ?? mainWindow);
+}
+
+/** Keep the window a summarizer's overflow error named, for the next compaction. */
+function rememberSummarizerWindow(session, target, real) {
+  if (isMainModel(session, target)) {
+    if (!session.settings?.contextWindow) session.contextWindow = real;
+  } else {
+    (session._summarizerWindows ??= {})[targetKey(target)] = real;
+  }
+}
+
 const SUMMARY_PROMPT = `You are compacting a long coding-assistant conversation so the work can continue in a fresh context.
 Write a summary that lets the assistant carry on seamlessly without the original messages. Include:
 1. The user's requests and goals, in their own words where it matters (quote key instructions).
@@ -170,27 +291,45 @@ export async function compactHistory(session, { signal, instructions = '', emit 
     ? `\n\nCurrent task list:\n${session.todos.map((t) => `- [${t.status}] ${t.content}`).join('\n')}`
     : '';
   const extra = instructions ? `\n\nAlso follow these instructions for the summary: ${instructions}` : '';
-  // Leave room for the summary itself: give the summarizer about half the window.
-  const text = transcript(older, Math.max(20_000, window * 2));
-
   // A cheaper auxModel writes the summary when one is set; otherwise the main model does.
   const aux = resolveTarget(session.settings?.auxModel, session.providers, session.settings);
   const target = aux && !aux.error ? aux : { provider: session.provider, model: session.model, maxTokens: session.maxTokens };
+  // Leave room for the summary itself: give the summarizer about half its window (in real tokens:
+  // a dense tokenizer fits fewer characters per token, so the cut scales with tokenRatio).
+  const sumWindow = await summarizerWindow(session, target, window);
+  let maxChars = Math.max(MIN_SUMMARY_CHARS, Math.floor((sumWindow * 2) / tokenRatio(session)));
   resume?.('Compacting conversation');
   let reply;
   try {
-    reply = await streamChat({
-      provider: target.provider,
-      keys: keysFor(target.provider, session.providers, session.settings),
-      model: target.model,
-      messages: [
-        { role: 'system', content: SUMMARY_PROMPT },
-        { role: 'user', content: `<conversation>\n${text}\n</conversation>${todos}${extra}\n\nWrite the summary now.` },
-      ],
-      thinking: false,
-      maxTokens: Math.min(target.maxTokens || 8192, 8192),
-      signal,
-    });
+    for (let attempt = 1; ; attempt++) {
+      const text = transcript(older, maxChars);
+      try {
+        reply = await streamChat({
+          provider: target.provider,
+          keys: keysFor(target.provider, session.providers, session.settings),
+          model: target.model,
+          messages: [
+            { role: 'system', content: SUMMARY_PROMPT },
+            { role: 'user', content: `<conversation>\n${text}\n</conversation>${todos}${extra}\n\nWrite the summary now.` },
+          ],
+          thinking: false,
+          maxTokens: Math.min(target.maxTokens || 8192, 8192),
+          signal,
+        });
+        break;
+      } catch (e) {
+        // The summary request is itself too long (the window was a guess, the summarizer is a smaller
+        // auxModel, or its tokenizer is denser): cut the transcript to fit and try again, rather than
+        // giving up and leaving the conversation to overflow.
+        if (!isContextOverflow(e) || attempt >= SUMMARY_ATTEMPTS || text.length <= MIN_SUMMARY_CHARS) throw e;
+        const { window: real, prompt } = overflowSizes(e);
+        if (real) rememberSummarizerWindow(session, target, real);
+        // Aim for half the real window; without sizes in the error, halve.
+        const scale = real && prompt ? (real * 0.5) / prompt : 0.5;
+        maxChars = Math.max(MIN_SUMMARY_CHARS, Math.floor(text.length * Math.min(scale, 0.5)));
+        emit({ type: 'notice', level: 'info', text: `The summary request was too long for ${target.model}; retrying with a shorter transcript (~${Math.round(maxChars / 1000)}k characters).` });
+      }
+    }
   } finally {
     pause?.();
   }
@@ -214,4 +353,4 @@ export async function compactHistory(session, { signal, instructions = '', emit 
 
 /** True if a request failed because the prompt didn't fit in the model's context window. */
 export const isContextOverflow = (e) =>
-  /context[_ ]length|context window|maximum context|too many tokens|prompt is too long|input is too long|reduce the length|max_tokens.*exceed|tokens? exceed/i.test(String(e?.message ?? ''));
+  /context[_ ]length|context window|maximum context|maximum model length|max_model_len|longer than the maximum|too many tokens|prompt is too long|input is too long|reduce the length|max_tokens.*exceed|tokens? exceed/i.test(String(e?.message ?? ''));

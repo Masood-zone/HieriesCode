@@ -32,7 +32,7 @@ import { keysFor, resolveTarget, replyLimit } from './providers.js';
 import { runHooks } from './hooks.js';
 import { WRITE_TOOLS, decide } from './permissions.js';
 import { deriveVerifyCommand } from './snapshot.js';
-import { shouldCompact, compactHistory, isContextOverflow, shouldPrune, pruneToolResults, estimateTokens } from './compact.js';
+import { shouldCompact, compactHistory, isContextOverflow, shouldPrune, pruneToolResults, estimateTokens, calibrate, learnFromOverflow } from './compact.js';
 import { triage, turnSettings } from './triage.js';
 import { beginTurn, endTurn } from './checkpoint.js';
 import { deploy, resetTurnCount } from './forces.js';
@@ -326,16 +326,23 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
           return await sendTo(active);
         }
       };
+      // What this request's history was estimated at, to learn how far off the estimate is.
+      let sentEstimate = estimateTokens(session.messages);
       try {
         try {
           reply = await request();
         } catch (e) {
           // The provider refused the request because the history is too long: compact and try once more.
-          if (isAbort(e) || !isContextOverflow(e) || compactFailed) throw e;
+          if (isAbort(e) || !isContextOverflow(e)) throw e;
+          // Errors such as NIM's "prompt (length N) is longer than the maximum model length of M" give
+          // the true sizes: keep them, so later checks stop trusting the estimate that overflowed.
+          learnFromOverflow(session, e, sentEstimate);
+          if (compactFailed) throw e;
           emit({ type: 'reply_end' });
           if (!(await compact('The conversation no longer fits the model\'s context, compacting…'))) throw e;
           emit({ type: 'request_start', step });
           stats.requests++;
+          sentEstimate = estimateTokens(session.messages);
           reply = await request();
         }
       } catch (e) {
@@ -355,6 +362,7 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
       if (reply.usage) {
         // Size of the conversation as of this reply = how full the context window is.
         session.contextTokens = (reply.usage.prompt_tokens ?? 0) + (reply.usage.completion_tokens ?? 0);
+        calibrate(session, sentEstimate, reply.usage.prompt_tokens);
       }
 
       const assistant = { role: 'assistant', content: reply.content || '' };
