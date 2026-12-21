@@ -19,6 +19,8 @@ An AI coding agent for your terminal **and your browser**. Ask it something in p
   shift+tab switch mode   /model model               @ attach file   alt+v image   / commands
 ```
 
+**New in 2.13: it works like a senior engineer.** HieriesChat now reads the code around a change and matches how your project does things, keeps changes small, says what it assumed, debugs by reproducing first and fixing the cause, checks its own work after every change (your tests or type-check, picked from the files it touched), and for UI work opens the page in a browser at phone, tablet and desktop widths to look at what it built (`render_page`, when Playwright is installed). [Checks after edits](#configuration) · [What it can do](#what-it-can-do).
+
 **New in 2.5: Cavalry and Infantry, and attach any file.** HieriesChat can now delegate: it sends **Cavalry** generals to lead large objectives and **Infantry** soldiers to carry out single tasks, each in its own context, all sharing your 40 requests a minute without going over. In HieriesCode you can attach any file (PDF, Word, Excel, PowerPoint, zip, audio, video, images). [Cavalry and Infantry](#cavalry-and-infantry-agents-that-delegate) · [Attaching files](#attaching-files) · [Rate limits](#rate-limits).
 
 **New in 2.4: HieriesCode, the web app.** Run `h-chat web` in any project and the same agent opens in your browser, with your sessions, a side panel for changes, plan and files, and settings for models, keys and skills. [More below](#use-it-in-the-browser-hieriescode).
@@ -203,7 +205,9 @@ Run `h-chat web` again in another folder and it opens the HieriesCode that is al
 
 ## What it can do
 
-It reads, lists and searches files; creates, overwrites, appends to, edits and moves files; runs shell commands (PowerShell on Windows, bash elsewhere); fetches web pages and searches the web. Whether it asks first depends on the permission mode.
+It reads, lists and searches files; creates, overwrites, appends to, edits and moves files; runs shell commands (PowerShell on Windows, bash elsewhere); fetches web pages and searches the web; and renders web pages in a browser to look at them (`render_page`: screenshots at 375, 768 and 1280px plus console errors, failed requests, sideways scrolling and an accessibility scan; it needs [Playwright](https://playwright.dev) in the project or installed globally, and says so when it isn't). Whether it asks first depends on the permission mode.
+
+After it changes files it checks its work: your `verifyCommand` if you set one, otherwise what applies to the files it touched (the type-check for TypeScript, your test script for code, `cargo check` / `go vet` / `pytest` where they apply, nothing for docs). Failures go back to it to fix. For bigger changes it also reviews its own work against your request before it answers.
 
 ### Permission modes
 
@@ -358,7 +362,8 @@ Any OpenAI-compatible provider works. Log in with `h-chat login <provider>`, the
 | Key pool | `"keyPool": ["nvidia", "nvidia-work"]`: NVIDIA keys Cavalry and Infantry may share ([Rate limits](#rate-limits)) | off |
 | Biggest upload | `"maxUploadBytes"` in HieriesCode, per file | 8 GB |
 | Planning model | `"planModel"`: used while the mode is Plan | the main model |
-| Check after edits | `"verifyCommand"`, e.g. `"pnpm test"`: runs when the model has changed files and says it's done; failures go back to it (`"verifyMaxAttempts"`, default 2) | off |
+| Check after edits | `"verifyCommand"`, e.g. `"pnpm test"`: runs when the model has changed files and says it's done; failures go back to it (`"verifyMaxAttempts"`, default 2). Unset: a check is picked from the files changed (type-check, test script, `cargo check`, `go vet`, `pytest`; nothing for docs), only when the mode would run it without asking, with 1 fix attempt. `false` turns checking off | picked per change |
+| Self-review | Before finishing a turn that changed files (not quick edits), the model checks its work against the request. `"selfReview": false` turns it off | on |
 | Clearing old tool output | At 50% of the context window, old file reads and command output are replaced by a short note (the last 8 stay). `"pruneToolResults": false` turns it off; `"pruneThreshold": 0.5` tunes it. Anthropic does this on its server instead | on |
 | Prompt style | `"promptStyle": "compact"` gives smaller models shorter rules (or `promptStyle` in a model's `modelOptions`) | `full` |
 | Project snapshot | Git branch, package manager, scripts and the top of the folder tree go into the system prompt. `"projectSnapshot": false` turns it off | on |
