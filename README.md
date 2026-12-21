@@ -165,7 +165,7 @@ Menus (permission prompts, plan approval, `/mode`, `/model`, `/theme`, `/resume`
 
 The prompt grows with what you type: long lines wrap, the frame and status line stay under the last row, and the message shows in full in the transcript.
 
-**Images and files.** Every model is sent images as pictures (PNG, JPEG, GIF, WebP); set `"vision": false` in a model's `modelOptions` to send it a note instead. The attachments in one message can add up to 16 GB. Clipboard images are saved to `~/.hierieschat/images/`.
+**Images and files.** Every model is sent images as pictures (PNG, JPEG, GIF, WebP). Before sending, big images are scaled down to at most 1568 px on the longer side and re-encoded (the copy goes in `~/.hierieschat/images/sent/`; your file is not changed), and only the 8 most recent images go as pictures, older ones as a note with their path. A model with `"vision": false` in its `modelOptions` gets a text description of each image instead, written once by the `"visionModel"`. If a request with images fails (for example a 503 from NVIDIA NIM), it is retried once, then sent with descriptions instead, and that model gets descriptions for the rest of the session. Videos are attached by path only: the model can use its tools on them. The attachments in one message can add up to 16 GB. Clipboard images are saved to `~/.hierieschat/images/`.
 
 **Quick edits skip thinking.** A short, clear edit such as "make the submit button blue" runs with extended thinking off and low effort, so it is done in seconds. Questions, bugs, refactors, multi-step or project-wide work keep your normal setting, and "think hard" (or "ultrathink") in a message asks for more. Turn this off with `/think auto` or `"autoThinking": false`.
 
@@ -355,6 +355,7 @@ Any OpenAI-compatible provider works. Log in with `h-chat login <provider>`, the
 | Max tokens per reply | `HIERIES_MAX_TOKENS` | 65536 |
 | Stream idle timeout | `"streamIdleTimeout"` (seconds) or `HIERIES_STREAM_IDLE_MS` | 120 s. A reply that sends nothing for this long is retried (up to 3 times) if nothing has been shown yet |
 | Fallback model | `"fallbackModel"` in settings | none |
+| Vision model | `"visionModel"`: describes images in text for models that can't read them (see [Images and files](#attaching-files)) | `nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b` when an NVIDIA key is set |
 | Helper model | `"auxModel"`: a cheaper model for compaction summaries, and for Cavalry and Infantry unless `"cavalryModel"` / `"infantryModel"` are set | the main model |
 | Agents | `"maxCavalry"`, `"maxInfantry"`, `"maxAgentsPerTurn"` and more ([Cavalry and Infantry](#cavalry-and-infantry-agents-that-delegate)) | 2, 3, 12 |
 | MCP servers | `.mcp.json` in the project or `~/.hierieschat/mcp.json` ([MCP](#mcp-servers)) | none |
@@ -370,7 +371,7 @@ Any OpenAI-compatible provider works. Log in with `h-chat login <provider>`, the
 | Effort | `"effort"` in settings, or `/effort` | model default |
 | Thinking shown | `/think`, `--thinking` / `--no-thinking` | on |
 | Skip thinking on quick edits | `/think auto`, `"autoThinking": false` | on |
-| Models that read images | `"vision": false` in a model's `modelOptions` turns images off for it | all models |
+| Models that read images | `"vision": false` in a model's `modelOptions` turns images off for it; it gets descriptions from `"visionModel"` instead | all models |
 | Full screen | `"tui": false`, `--inline` or `HIERIES_INLINE=1` for the classic scrollback mode | on |
 | Data folder | `HIERIES_CONFIG_DIR` | `~/.hierieschat` |
 

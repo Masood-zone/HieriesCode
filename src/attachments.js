@@ -29,23 +29,44 @@ export function supportsVision(provider, model) {
   return provider?.modelOptions?.[model]?.vision !== false;
 }
 
-/** A data: URL for an image file, or null when it can't be read. */
+/**
+ * A data: URL for an image file, or null when it can't be read. Uses the scaled-down copy made by
+ * images.js (img.sendPath) when there is one.
+ */
 export function dataUrl(img) {
+  if (img.sendPath) {
+    try { return `data:${img.sendMime ?? imageMime(img.sendPath) ?? 'image/jpeg'};base64,${fs.readFileSync(img.sendPath).toString('base64')}`; } catch { /* cache gone: the original */ }
+  }
   try {
     const buf = fs.readFileSync(img.path);
     return `data:${img.mime ?? imageMime(img.path) ?? 'image/png'};base64,${buf.toString('base64')}`;
   } catch { return null; }
 }
 
-/** OpenAI-style content parts for a user message with images. vision false: a text note instead. */
-export function contentWithImages(text, images, { vision = true } = {}) {
+/** The text that stands in for an image that isn't sent as a picture. why: 'vision' | 'older'. */
+function imageNote(img, why) {
+  const name = path.basename(img.path);
+  if (img.description) return `[Image ${name} (${img.path}), described by ${img.describedBy ?? 'a vision model'}:\n${img.description}\n]`;
+  if (why === 'older') return `[earlier image ${name} is not sent again to keep the request small: ${img.path}]`;
+  return `[image not shown: this model can't read images (${name})]`;
+}
+
+/**
+ * OpenAI-style content parts for a user message with images. vision false: a text note (or the
+ * image's description) instead. pictures: how many of the images, counted from the last, may go as
+ * pictures; the earlier ones get a note.
+ */
+export function contentWithImages(text, images, { vision = true, pictures = Infinity } = {}) {
   const parts = [{ type: 'text', text: text || '(image)' }];
   const notes = [];
-  for (const img of images) {
-    const url = vision ? dataUrl(img) : null;
+  const firstPicture = images.length - Math.max(0, pictures);
+  images.forEach((img, i) => {
+    if (!vision) { notes.push(imageNote(img, 'vision')); return; }
+    if (i < firstPicture) { notes.push(imageNote(img, 'older')); return; }
+    const url = dataUrl(img);
     if (url) parts.push({ type: 'image_url', image_url: { url } });
-    else notes.push(vision ? `[image no longer available: ${img.path}]` : `[image not shown: this model can't read images (${path.basename(img.path)})]`);
-  }
+    else notes.push(`[image no longer available: ${img.path}]`);
+  });
   if (notes.length) parts[0].text += '\n\n' + notes.join('\n');
   return parts.length === 1 ? parts[0].text : parts;
 }

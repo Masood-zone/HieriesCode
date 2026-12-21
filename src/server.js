@@ -32,6 +32,7 @@ import { listSessions, loadSession, findSession, listProjects, saveSession, rena
 import { getProviders, pinnedContextWindow } from './providers.js';
 import { verifyKey, modelsFor, effortFields, requestsLastMinute, isAbort } from './api.js';
 import { supportsVision, IMAGES_DIR, imageMime, MAX_ATTACHMENT_BYTES } from './attachments.js';
+import { visionTarget } from './vision.js';
 import { inspectFile, attachmentBlock, nativePdf, uploadDir, UPLOADS_DIR, fmtBytes } from './files.js';
 import { loadCredentials, saveKey, removeKeys, maskKey, loginTarget, EXTRA_LOGINS } from './auth.js';
 import { fileSuggestions } from './suggest.js';
@@ -275,7 +276,10 @@ export async function startServer(opts = {}) {
     }
     for (const id of ids) { const rec = uploads.get(id); if (rec) rec.text = null; } // the text now lives in the message
     if (images.length && !supportsVision(session.provider, session.model)) {
-      notes.push(`${session.model} can't read images: it is only told that ${images.length === 1 ? 'an image was' : `${images.length} images were`} attached.`);
+      const describer = visionTarget(session);
+      notes.push(describer
+        ? `${session.model} can't read images: ${describer.spec ?? describer.model} will describe ${images.length === 1 ? 'it' : 'them'} in text for it.`
+        : `${session.model} can't read images: it is only told that ${images.length === 1 ? 'an image was' : `${images.length} images were`} attached. Set "visionModel" to have a vision model describe them.`);
     }
     return { images, blocks, notes, documents };
   }

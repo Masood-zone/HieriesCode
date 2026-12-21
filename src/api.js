@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import axios from 'axios';
 import { contentWithImages, supportsVision } from './attachments.js';
+import { MAX_IMAGES_SENT } from './images.js';
 import { acquire, usedLastMinute } from './ratelimit.js';
 
 const sleep = (ms, signal) =>
@@ -125,12 +126,19 @@ export function isJsonObject(s) {
  * The server rejects the whole request if any earlier tool call in the history has
  * invalid JSON arguments (e.g. a reply that was cut off mid-file). Send a cleaned copy.
  */
-export function sanitize(messages, { keepReasoning = false, vision = false } = {}) {
+export function sanitize(messages, { keepReasoning = false, vision = false, maxPictures = MAX_IMAGES_SENT } = {}) {
   // Reasoning goes back only for the current turn's tool loop (after the last user message), and
   // only to models that want it (modelOptions.keepReasoning); fields only the Anthropic client
   // understands never go to OpenAI-compatible servers.
   let lastUser = -1;
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'user') { lastUser = i; break; }
+  // Only the most recent images go as pictures: count how many each message may send, newest first.
+  const pictures = new Map();
+  let left = maxPictures;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const n = messages[i].role === 'user' ? messages[i].images?.length ?? 0 : 0;
+    if (n) { pictures.set(i, Math.min(n, left)); left = Math.max(0, left - n); }
+  }
   return messages.map((m, i) => {
     // Pasted images are kept as file paths in the history and sent as content parts (or a note
     // when the model can't read images).
@@ -139,7 +147,7 @@ export function sanitize(messages, { keepReasoning = false, vision = false } = {
       // A PDF sent to Claude as a document: other providers get its extracted text instead.
       let text = m.content;
       for (const d of documents ?? []) text = `${text}\n\n${documentText(d)}`;
-      return { ...rest, content: images ? contentWithImages(text, images, { vision }) : text };
+      return { ...rest, content: images ? contentWithImages(text, images, { vision, pictures: pictures.get(i) ?? 0 }) : text };
     }
     if (m.role !== 'assistant') return m;
     let out = m;
@@ -182,12 +190,12 @@ export async function streamChat(opts) {
   return streamOpenAI(opts);
 }
 
-async function streamOpenAI({ provider, keys, model, messages, tools, thinking, effort, maxTokens = DEFAULT_MAX_TOKENS, signal, on = {}, idleMs = DEFAULT_IDLE_MS, busyRetries, settings = {}, rate = {} }) {
+async function streamOpenAI({ provider, keys, model, messages, tools, thinking, effort, maxTokens = DEFAULT_MAX_TOKENS, signal, on = {}, idleMs = DEFAULT_IDLE_MS, busyRetries, settings = {}, rate = {}, vision }) {
   const isNvidia = provider.type === 'nvidia';
   const mo = provider.modelOptions?.[model] ?? {};
   const payload = {
     model,
-    messages: sanitize(messages, { keepReasoning: !!mo.keepReasoning, vision: supportsVision(provider, model, settings) }),
+    messages: sanitize(messages, { keepReasoning: !!mo.keepReasoning, vision: vision ?? supportsVision(provider, model, settings) }),
     [provider.maxTokensParam || 'max_tokens']: maxTokens,
     stream: true,
     ...(provider.streamUsage === false ? {} : { stream_options: { include_usage: true } }),
