@@ -51,7 +51,8 @@ before(async () => {
   await new Promise((r) => model.listen(0, '127.0.0.1', r));
   const baseUrl = `http://127.0.0.1:${model.address().port}`;
   settings = {
-    provider: 'test', model: 'test:m', autoThinking: false, thinking: false,
+    // Scripted replies: no extra self-review request after turns that change files (agent.test.js covers it).
+    provider: 'test', model: 'test:m', autoThinking: false, thinking: false, selfReview: false,
     providers: {
       test: { type: 'openai-compatible', name: 'Test', baseUrl, apiKey: 'k', defaultModel: 'm', models: ['m'] },
       keyed: { type: 'openai-compatible', name: 'Keyed', baseUrl, keyEnv: 'TEST_API_KEY', defaultModel: 'm', models: ['m'] },

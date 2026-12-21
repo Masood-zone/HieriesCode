@@ -224,7 +224,7 @@ test('verifyCommand failures go back to the model until the check passes', async
     if (last.role === 'tool') return { content: 'done' };
     return { calls: [['write_file', { path: 'v.txt', content: 'bad' }]] };
   });
-  const s = session({ verifyCommand: 'node check.js' });
+  const s = session({ verifyCommand: 'node check.js', selfReview: false });
   const events = [];
   const stats = await runTurn(s, 'write v.txt', { emit: (e) => events.push(e) });
   assert.equal(attempt, 1);
@@ -315,4 +315,82 @@ test('edit_file misses show the closest lines with line numbers', async () => {
   assert.equal(r.isError, true);
   assert.match(r.result, /closest text in the file is at line 3/);
   assert.match(r.result, /\s3\t  let sum = 0/);
+});
+
+// ── Default check and self-review ───────────────────────────────────────────
+test('deriveVerifyCommand: only the checks that apply to the files changed', async () => {
+  const { deriveVerifyCommand } = await import('../src/snapshot.js');
+  const p = path.join(tmp, 'derive');
+  fs.mkdirSync(path.join(p, 'node_modules', '.bin'), { recursive: true });
+  fs.writeFileSync(path.join(p, 'pnpm-lock.yaml'), '');
+  fs.writeFileSync(path.join(p, 'tsconfig.json'), '{}');
+  fs.writeFileSync(path.join(p, 'node_modules', '.bin', 'tsc'), '');
+  fs.writeFileSync(path.join(p, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' } }));
+  assert.equal(deriveVerifyCommand(p, ['src/a.tsx']), 'pnpm exec tsc --noEmit && pnpm test');
+  assert.equal(deriveVerifyCommand(p, ['src/a.js']), 'pnpm test');
+  assert.equal(deriveVerifyCommand(p, ['README.md', 'docs/x.png']), null, 'docs-only edits run nothing');
+  fs.writeFileSync(path.join(p, 'package.json'), JSON.stringify({ scripts: { typecheck: 'tsc -b', test: 'echo "Error: no test specified" && exit 1' } }));
+  assert.equal(deriveVerifyCommand(p, ['a.ts']), 'pnpm run typecheck', 'npm\'s placeholder test script is not a check');
+  assert.equal(deriveVerifyCommand(path.join(tmp, 'nothing-here'), ['a.js']), null);
+});
+
+test('without verifyCommand a derived check runs; verifyCommand: false turns it off', async () => {
+  const p = path.join(tmp, 'derived-run');
+  fs.mkdirSync(p, { recursive: true });
+  // (Not node --test: inside this test run it would report to the parent runner instead of failing.)
+  fs.writeFileSync(path.join(p, 'package.json'), JSON.stringify({ scripts: { test: 'node check-value.cjs' } }));
+  fs.writeFileSync(path.join(p, 'check-value.cjs'), "process.exit(/good/.test(require('fs').readFileSync(__dirname + '/value.js', 'utf8')) ? 0 : 1);\n");
+  const brainFor = () => (pp) => {
+    const last = pp.messages.at(-1);
+    if (last.role === 'user' && /<verify>/.test(last.content)) return { calls: [['write_file', { path: 'value.js', content: "export default 'good';" }]] };
+    if (last.role === 'tool') return { content: 'done' };
+    return { calls: [['write_file', { path: 'value.js', content: "export default 'bad';" }]] };
+  };
+  reset(brainFor());
+  let s = { ...session({ selfReview: false }), cwd: p };
+  let events = [];
+  await runTurn(s, 'write value.js', { emit: (e) => events.push(e) });
+  const verdicts = events.filter((e) => e.type === 'tool_result' && e.display?.kind === 'check').map((e) => `${e.summary}${e.display.auto ? ' (auto)' : ''}`);
+  assert.deepEqual(verdicts, ['Check failed (exit code 1) (auto)', 'Check passed (auto)']);
+  assert.match(s.messages.find((m) => /<verify>/.test(m.content ?? '')).content, /`npm test` \(run automatically because you changed code\)/);
+
+  reset(brainFor());
+  s = { ...session({ selfReview: false, verifyCommand: false }), cwd: p };
+  events = [];
+  await runTurn(s, 'write value.js', { emit: (e) => events.push(e) });
+  assert.ok(!events.some((e) => e.display?.kind === 'check'));
+
+  // Manual mode would ask before running a command, so the derived check doesn't run.
+  reset(brainFor());
+  s = { ...session({ selfReview: false }, 'manual'), cwd: p };
+  s.permissions.allow.add('write_file');
+  events = [];
+  await runTurn(s, 'write value.js', { emit: (e) => events.push(e) });
+  assert.ok(!events.some((e) => e.display?.kind === 'check'));
+});
+
+test('self-review runs once after a normal turn that changed files, not after quick edits', async () => {
+  const replies = (pp) => {
+    const last = pp.messages.at(-1);
+    if (last.role === 'user' && /<self-review>/.test(last.content)) return { content: 'Reviewed: done, nothing left over.' };
+    if (last.role === 'tool') return { content: 'done' };
+    return { calls: [['write_file', { path: 'review.txt', content: 'x' }]] };
+  };
+  reset(replies);
+  const s = session({ verifyCommand: false });
+  const stats = await runTurn(s, 'implement the review feature in review.txt', {});
+  const reviews = s.messages.filter((m) => m.role === 'user' && /<self-review>/.test(m.content));
+  assert.equal(reviews.length, 1);
+  assert.match(reviews[0].content, /Files changed this turn: review\.txt\./);
+  assert.equal(stats.result, 'Reviewed: done, nothing left over.');
+
+  reset(replies);
+  const quick = session({ verifyCommand: false });
+  await runTurn(quick, 'change the color to blue', {});
+  assert.ok(!quick.messages.some((m) => /<self-review>/.test(m.content ?? '')), 'simple edits skip the review');
+
+  reset(() => ({ content: 'just an answer' }));
+  const talk = session({ verifyCommand: false });
+  await runTurn(talk, 'explain how the review works', {});
+  assert.ok(!talk.messages.some((m) => /<self-review>/.test(m.content ?? '')), 'no files changed, no review');
 });
