@@ -269,3 +269,50 @@ test('abandonTurn closes off the conversation, and the abandoned turn leaves it 
   assert.equal(JSON.stringify(s.messages), closed, 'the abandoned turn changed the conversation');
   assert.equal(n, 1, 'the abandoned turn asked the model again');
 });
+
+// ── Stuck detector ──────────────────────────────────────────────────────────
+test('stuck detector: same failing call twice, edit/re-read loops, reset by a passing check', async () => {
+  const { createStuckDetector, STUCK_NOTE } = await import('../src/stuck.js');
+  const d = createStuckDetector();
+  assert.equal(d.record('run_command', { command: 'node x.js' }, true), null);
+  assert.equal(d.record('run_command', { command: ' node   x.js ' }, true), STUCK_NOTE, 'whitespace differences still count as the same call');
+  assert.equal(d.record('run_command', { command: 'node y.js' }, true), null);
+  d.record('run_command', { command: 'pnpm test' }, false); // a passing check clears the history
+  assert.equal(d.record('run_command', { command: 'node y.js' }, true), null);
+  let note = null;
+  for (let i = 0; i < 3; i++) { d.record('edit_file', { path: 'a.js' }, false); note = d.record('read_file', { path: 'a.js' }, false); }
+  assert.match(note, /edited and re-read a\.js three times/);
+  d.reset();
+  for (let i = 0; i < 2; i++) { d.record('edit_file', { path: 'a.js' }, false); assert.equal(d.record('read_file', { path: './a.js' }, false), null); }
+});
+
+test('the agent loop puts the stuck note on the second identical failing call', async () => {
+  reset((_p, i) => (i < 2 ? { calls: [['run_command', { command: 'node missing-file.js' }]] } : { content: 'gave up' }));
+  const s = session();
+  const events = [];
+  await runTurn(s, 'run it', { emit: (e) => events.push(e) });
+  const tools = s.messages.filter((m) => m.role === 'tool');
+  assert.doesNotMatch(tools[0].content, /tried this twice/);
+  assert.match(tools[1].content, /tried this twice\. Stop\./);
+  assert.ok(events.some((e) => e.type === 'notice' && /different approach/.test(e.text)));
+});
+
+test('a passing check between two identical failures means no stuck note', async () => {
+  fs.writeFileSync(path.join(project, 'ok.test.js'), "import { test } from 'node:test'; test('ok', () => {});");
+  const calls = [['run_command', { command: 'node nope-404.js' }], ['run_command', { command: 'node --test ok.test.js' }], ['run_command', { command: 'node nope-404.js' }]];
+  reset((_p, i) => (i < 3 ? { calls: [calls[i]] } : { content: 'done' }));
+  const s = session();
+  await runTurn(s, 'go', {});
+  const tools = s.messages.filter((m) => m.role === 'tool');
+  assert.equal(tools.length, 3);
+  assert.ok(tools.every((m) => !/tried this twice/.test(m.content)));
+});
+
+test('edit_file misses show the closest lines with line numbers', async () => {
+  const ctx = { cwd: project, permissions: { mode: 'auto', allow: new Set(), deny: new Set() } };
+  fs.writeFileSync(path.join(project, 'near.js'), 'const a = 1;\nfunction total(items) {\n  let sum = 0\n  return sum\n}\n');
+  const r = await runTool('edit_file', { path: 'near.js', old_text: '  let sum = 0;', new_text: '  let sum = 1;' }, ctx);
+  assert.equal(r.isError, true);
+  assert.match(r.result, /closest text in the file is at line 3/);
+  assert.match(r.result, /\s3\t  let sum = 0/);
+});

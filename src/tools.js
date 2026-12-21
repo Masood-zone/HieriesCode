@@ -292,6 +292,44 @@ export function numberedLines(all, start, limit, budget = MAX_OUTPUT) {
   return { body: out.join('\n'), count: out.length };
 }
 
+/** Character bigrams of a trimmed line, for a cheap similarity score. */
+const bigrams = (l) => {
+  const t = l.trim().replace(/\s+/g, ' ');
+  const out = new Map();
+  for (let i = 0; i < t.length - 1; i++) { const b = t.slice(i, i + 2); out.set(b, (out.get(b) ?? 0) + 1); }
+  return out;
+};
+const similarity = (a, b) => {
+  if (!a.size || !b.size) return 0;
+  let common = 0, na = 0, nb = 0;
+  for (const [k, v] of a) { na += v; common += Math.min(v, b.get(k) ?? 0); }
+  for (const v of b.values()) nb += v;
+  return (2 * common) / (na + nb);
+};
+
+/**
+ * Where old_text probably meant to point: the file lines most like its first lines, with line
+ * numbers, so the model can copy the real text instead of re-reading the whole file. '' if nothing
+ * is close.
+ */
+export function closestLines(text, oldT, context = 2) {
+  const lines = text.split('\n');
+  const want = oldT.split('\n').filter((l) => l.trim()).slice(0, 3);
+  if (!want.length || lines.length > 50_000) return '';
+  const wantGrams = want.map(bigrams);
+  let best = -1, bestScore = 0;
+  for (let i = 0; i < lines.length; i++) {
+    let score = 0;
+    for (let j = 0; j < wantGrams.length && i + j < lines.length; j++) score += similarity(wantGrams[j], bigrams(lines[i + j]));
+    score /= wantGrams.length;
+    if (score > bestScore) { bestScore = score; best = i; }
+  }
+  if (best < 0 || bestScore < 0.5) return '';
+  const from = Math.max(0, best - context), to = Math.min(lines.length, best + want.length + context);
+  const shown = lines.slice(from, to).map((l, k) => `${String(from + k + 1).padStart(5)}\t${l}`).join('\n');
+  return `\nThe closest text in the file is at line ${best + 1}:\n${shown}`;
+}
+
 /**
  * Replace oldT with newT in text. Exact match first; if that finds nothing, match line by line
  * ignoring indentation and trailing spaces (a common slip for smaller models), and re-indent the
@@ -322,7 +360,10 @@ export function applyEdit(text, oldT, newT, all = false) {
     for (let j = 0; j < want.length && ok; j++) ok = norm(lines[i + j]) === norm(want[j]);
     if (ok) hits.push(i);
   }
-  if (!hits.length) return { error: 'old_text was not found in the file. Read the file again and copy the text exactly.' };
+  if (!hits.length) {
+    const near = closestLines(text, oldT);
+    return { error: `old_text was not found in the file.${near ? `${near}\nCopy the text exactly from these lines (or read the file again).` : ' Read the file again and copy the text exactly.'}` };
+  }
   if (hits.length > 1) return { error: `old_text was not found exactly, and matches ${hits.length} places when indentation is ignored. Read the file again and copy the text exactly.` };
   const at = hits[0];
   const indentOf = (l) => /^[ \t]*/.exec(l)[0];

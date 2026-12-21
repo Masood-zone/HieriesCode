@@ -35,6 +35,7 @@ import { triage, turnSettings } from './triage.js';
 import { beginTurn, endTurn } from './checkpoint.js';
 import { deploy, resetTurnCount } from './forces.js';
 import { agentKeys } from './keys.js';
+import { createStuckDetector } from './stuck.js';
 
 export { replyLimit };
 
@@ -236,6 +237,7 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
   let compactFailed = false;
   let wroteFiles = false; // since the last verifyCommand run
   let verifyRuns = 0;
+  const stuck = createStuckDetector(); // notices repeated failures within this turn
   const compact = async (why) => {
     emit({ type: 'notice', level: 'info', text: why });
     try {
@@ -456,6 +458,12 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
         res = { ...res, result: `${res.result}\n\n${modeNote(res.switchMode)}` };
         emit({ type: 'mode', mode: res.switchMode });
       }
+      // Going round in circles (the same failing call again, edit/re-read loops): say so.
+      const stuckNote = res.denied ? null : stuck.record(name, p.args, !!res.isError);
+      if (stuckNote) {
+        res = { ...res, result: `${res.result}\n\n${stuckNote}` };
+        emit({ type: 'notice', level: 'info', text: 'Repeating itself: asked the model to step back and try a different approach' });
+      }
       emit({ type: 'tool_result', id: call.id, name, summary: res.summary, isError: !!res.isError, content: String(res.result), ...(res.display ? { display: res.display } : {}) });
       session.messages.push({ role: 'tool', tool_call_id: call.id, content: String(res.result) });
       if (!res.isError && WRITE_TOOLS.has(name)) {
@@ -523,7 +531,7 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
     const ok = r.code === 0;
     emit({ type: 'tool_result', id: `verify_${verifyRuns}`, name: 'run_command', isError: !ok, content: r.output, summary: ok ? `verifyCommand passed` : `verifyCommand failed (exit code ${r.code})`,
       display: { kind: 'check', command: cmd, exitCode: r.code, attempt: verifyRuns + 1, maxAttempts: max } });
-    if (ok) return false;
+    if (ok) { stuck.reset(); return false; }
     if (verifyRuns >= max) {
       emit({ type: 'notice', level: 'warn', text: `verifyCommand still fails after ${max} fix attempt${max === 1 ? '' : 's'}; stopping here.` });
       return false;
