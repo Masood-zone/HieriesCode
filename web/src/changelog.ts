@@ -4,6 +4,21 @@ export interface Release { version: string; date: string; summary: string; added
 
 export const CHANGELOG: Release[] = [
   {
+    version: '2.13.0', date: '2026-12-21',
+    summary: 'Works like a senior engineer: understands first, checks its work, and looks at what it builds.',
+    added: [
+      'render_page: the agent opens your page in a browser at phone, tablet and desktop widths, looks at the screenshots, fixes what it sees and checks again. Screenshots show in the chat. Uses Playwright if it is installed; nothing new to install otherwise.',
+      'A check after every change: with no verifyCommand set, the agent runs what applies to the files it changed (the type-check for TypeScript, your test script for code, nothing for docs) and fixes failures. "verifyCommand": false turns it off.',
+      'A short self-review before the agent finishes a bigger change: everything asked done, nothing extra, no debug leftovers, and a summary that says what was and wasn\'t verified. "selfReview": false turns it off.',
+    ],
+    updated: [
+      'Engineering judgment in every session: read the surrounding code and match the project, make the smallest change that solves it, decide small unknowns and say what it assumed, and explain instead of "fixing" code that is already right.',
+      'Debugging: reproduce first, one hypothesis at a time, fix the cause rather than the symptom. When the agent repeats a failing step it is told to stop and try a different approach.',
+      'When an edit can\'t find its text, the agent is shown the closest lines in the file, so it gets it right on the next try.',
+      'The frontend-design playbook now covers the states people forget (loading, empty, error, long text, disabled, focus) and reuses your project\'s components first.',
+    ],
+  },
+  {
     version: '2.12.0', date: '2026-12-20',
     summary: "What's new on the home page.",
     added: [

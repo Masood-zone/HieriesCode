@@ -1,0 +1,1 @@
+{ "prompt": "The tests in this project fail. Fix the code so `node --test` passes. Don't change the test file.", "timeout": 360, "maxRequests": 25 }

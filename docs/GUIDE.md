@@ -22,6 +22,21 @@ Don't link this checkout globally (`pnpm add -g "link:…"`) on a machine that a
 published package installed: whichever comes first on PATH wins, and it is easy to end up testing
 the wrong one. Use `node cli.js` instead.
 
+## Evals
+
+`pnpm eval` runs real coding tasks against a model and records pass rate, tokens, requests and
+failure modes (see `test/evals/README.md`). It makes real API calls. Before a release that touches
+the prompt, skills or the agent loop:
+
+```bash
+pnpm eval --validate                                   # no model: every check fails on its fixture, passes on its solution
+pnpm eval -m nvidia:qwen/qwen4-35b-a3b --runs 3 --compare test/evals/results/<baseline>.json
+```
+
+Ship only if the pass rate holds or improves and tokens per passing task don't grow by more than
+about 10%. If a rule in the system prompt's judgment block (`JUDGMENT` in `src/agent.js`) costs
+more than it gives on small models, move it into a skill.
+
 ## Publish a new version
 
 1. Commit everything. `pnpm publish` refuses to run with uncommitted changes.

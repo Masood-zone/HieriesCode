@@ -1,0 +1,1 @@
+{ "prompt": "Running `node main.js 2` crashes with \"TypeError: Cannot read properties of undefined (reading 'name')\". It should print the report for user 2 (Grace Hopper). Please fix it.", "timeout": 300 }

@@ -122,7 +122,8 @@ export type ToolDisplay =
   | { kind: 'append'; path: string; startLine: number; lines: number; preview: string[] }
   | { kind: 'move'; from: string; to: string; references: number }
   | { kind: 'command'; command: string; exitCode: number }
-  | { kind: 'check'; command: string; exitCode: number; attempt: number; maxAttempts: number }
+  | { kind: 'check'; command: string; exitCode: number; attempt: number; maxAttempts: number; auto?: boolean }
+  | { kind: 'screenshot'; target: string; shots: { width: number; path: string }[] }
   | { kind: 'todos'; todos: Todo[] };
 
 export interface TurnStats { requests?: number; inTokens?: number; outTokens?: number; cachedTokens?: number; ms?: number; interrupted?: boolean; abandoned?: boolean; retries?: number }

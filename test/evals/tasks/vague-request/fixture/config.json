@@ -1,0 +1,5 @@
+{
+  "apiUrl": "https://api.example.com",
+  "dbUrl": "postgres://localhost/app",
+  "retries": 2
+}

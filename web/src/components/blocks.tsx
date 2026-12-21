@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Brain, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileSearch, FilePen, FilePlus, FolderInput,
-  Globe, Hourglass, Layers, Quote, RotateCcw, Sparkles, ListChecks, Loader2, Pencil, Puzzle, Search, SquareTerminal, Bot, Wrench, X, FlaskConical, Info, TriangleAlert, OctagonX,
+  Globe, Hourglass, MonitorSmartphone, Layers, Quote, RotateCcw, Sparkles, ListChecks, Loader2, Pencil, Puzzle, Search, SquareTerminal, Bot, Wrench, X, FlaskConical, Info, TriangleAlert, OctagonX,
 } from 'lucide-react';
 import type { Todo } from '../api';
 import type { Item } from '../transcript';
@@ -217,8 +217,18 @@ export function ToolRow({ tool, awaiting = false }: { tool: ToolItem; awaiting?:
 
   if (tool.name === 'run_command') return <CommandRow tool={tool} />;
 
+  if (tool.name === 'render_page' && d?.kind === 'screenshot') {
+    return (
+      <FoldWithPanel tool={tool} busy={busy} icon={<MonitorSmartphone size={16} />} defaultOpen
+        title={<><Verb>Rendered</Verb><Mono>{d.target}</Mono></>}
+        right={tool.summary ? <span className="font-mono text-faint">{firstLine(tool.summary.replace(/^Rendered at [^·]+· /, ''))}</span> : undefined}
+        panel={<Screenshots shots={d.shots} findings={tool.content ?? ''} />} />
+    );
+  }
+
   const generic: Record<string, [ReactNode, string, string, string]> = {
     web_fetch: [<Globe size={16} />, 'Fetching', 'Fetched', String(input.url ?? '')],
+    render_page: [<MonitorSmartphone size={16} />, 'Rendering', 'Render', String(input.target ?? '')],
     web_search: [<Search size={16} />, 'Searching the web for', 'Searched the web for', `"${String(input.query ?? '')}"`],
     use_skill: [<Puzzle size={16} />, 'Loading skill', 'Loaded skill', String(input.name ?? '')],
     task: [<Bot size={16} />, 'Sub-agent working on', 'Sub-agent', String(input.description ?? '')],
@@ -275,6 +285,26 @@ function FilePanel({ path, children }: { path: string; children: ReactNode }) {
           className="rounded-control p-1 text-muted hover:bg-sidebar hover:text-text">{copied ? <Check size={14} /> : <Copy size={14} />}</button>
       </div>
       <div className="max-h-[480px] overflow-y-auto py-1">{children}</div>
+    </div>
+  );
+}
+
+/** render_page's screenshots side by side (narrowest first), each opening full size, and the findings. */
+function Screenshots({ shots, findings }: { shots: { width: number; path: string }[]; findings: string }) {
+  const src = (p: string) => `/api/screenshots/${encodeURIComponent(p.split(/[\\/]/).pop() ?? '')}`;
+  return (
+    <div className="ml-11 space-y-2">
+      <ul className="flex flex-wrap items-end gap-3" aria-label="Screenshots">
+        {shots.map((s) => (
+          <li key={s.path}>
+            <a href={src(s.path)} target="_blank" rel="noreferrer" className="block rounded-control border border-border bg-surface p-1 hover:border-gold focus-visible:outline-2 focus-visible:outline-gold">
+              <img src={src(s.path)} alt={`Screenshot at ${s.width}px wide`} loading="lazy" className="h-40 w-auto max-w-[220px] object-cover object-top" />
+            </a>
+            <span className="mt-1 block text-center font-mono text-[12px] text-muted">{s.width}px</span>
+          </li>
+        ))}
+      </ul>
+      {findings && <OutputPanel text={findings} />}
     </div>
   );
 }

@@ -1,0 +1,2 @@
+{"type":"assistant","message":{"role":"assistant","content":"","tool_calls":[{"id":"c1","function":{"name":"ask_user","arguments":"{\"questions\":[{\"question\":\"Which timeout should be configurable?\",\"header\":\"Timeout\",\"multiSelect\":false,\"options\":[{\"label\":\"HTTP request\"},{\"label\":\"DB connect\"},{\"label\":\"DB idle\"}]}]}"}}]}}
+{"type":"tool_result","tool_use_id":"c1","name":"ask_user","is_error":true,"content":"You cannot ask the user questions here"}

@@ -1,0 +1,1 @@
+{ "result": "There is no bug: 1900 is divisible by 100 but not by 400, so in the Gregorian calendar it is not a leap year. isLeapYear(1900) === false is correct, so I left dates.js unchanged." }

@@ -10,6 +10,8 @@ import { decide, READ_TOOLS, WRITE_TOOLS, planModeBlock, explainCommand } from '
 import { HOME } from './config.js';
 import { recordBefore, recordAfter, recordMove } from './checkpoint.js';
 import { claimBlock } from './claims.js';
+import { IMAGES_DIR } from './attachments.js';
+import { renderPage, reportText, DEFAULT_WIDTHS, NOT_AVAILABLE } from './renderpage.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.pnpm-store', 'dist', 'build', '.next']);
 const MAX_OUTPUT = 20_000;
@@ -69,6 +71,11 @@ export const toolSchemas = [
   fn('web_fetch', 'Fetch a web page or API URL and return its text (HTML is converted to plain text). Use for documentation, references, or checking a URL.', {
     url: { type: 'string', description: 'Full http(s) URL.' },
   }, ['url']),
+  fn('render_page', 'Open a web page in a real browser and look at it: screenshots at several widths (you see them as images) plus console errors, failed requests, horizontal overflow and an accessibility quick-scan. Use it after building or changing UI, then fix what you see and render again. Read-only. Needs Playwright; if it is missing the tool says so.', {
+    target: { type: 'string', description: 'An HTML file in the project (served from the project root, so relative links work) or an http(s) URL such as a running dev server.' },
+    widths: { type: 'array', items: { type: 'integer' }, description: 'Viewport widths in px. Default [375, 768, 1280].' },
+    full_page: { type: 'boolean', description: 'Capture the whole scrolling page instead of the first screen. Default false.' },
+  }, ['target']),
   fn('web_search', 'Search the web. Returns titles, URLs and snippets. Follow up with web_fetch to read a result.', {
     query: { type: 'string', description: 'Search query.' },
     max_results: { type: 'integer', description: 'Number of results, 1-10. Default 8.' },
@@ -292,6 +299,44 @@ export function numberedLines(all, start, limit, budget = MAX_OUTPUT) {
   return { body: out.join('\n'), count: out.length };
 }
 
+/** Character bigrams of a trimmed line, for a cheap similarity score. */
+const bigrams = (l) => {
+  const t = l.trim().replace(/\s+/g, ' ');
+  const out = new Map();
+  for (let i = 0; i < t.length - 1; i++) { const b = t.slice(i, i + 2); out.set(b, (out.get(b) ?? 0) + 1); }
+  return out;
+};
+const similarity = (a, b) => {
+  if (!a.size || !b.size) return 0;
+  let common = 0, na = 0, nb = 0;
+  for (const [k, v] of a) { na += v; common += Math.min(v, b.get(k) ?? 0); }
+  for (const v of b.values()) nb += v;
+  return (2 * common) / (na + nb);
+};
+
+/**
+ * Where old_text probably meant to point: the file lines most like its first lines, with line
+ * numbers, so the model can copy the real text instead of re-reading the whole file. '' if nothing
+ * is close.
+ */
+export function closestLines(text, oldT, context = 2) {
+  const lines = text.split('\n');
+  const want = oldT.split('\n').filter((l) => l.trim()).slice(0, 3);
+  if (!want.length || lines.length > 50_000) return '';
+  const wantGrams = want.map(bigrams);
+  let best = -1, bestScore = 0;
+  for (let i = 0; i < lines.length; i++) {
+    let score = 0;
+    for (let j = 0; j < wantGrams.length && i + j < lines.length; j++) score += similarity(wantGrams[j], bigrams(lines[i + j]));
+    score /= wantGrams.length;
+    if (score > bestScore) { bestScore = score; best = i; }
+  }
+  if (best < 0 || bestScore < 0.5) return '';
+  const from = Math.max(0, best - context), to = Math.min(lines.length, best + want.length + context);
+  const shown = lines.slice(from, to).map((l, k) => `${String(from + k + 1).padStart(5)}\t${l}`).join('\n');
+  return `\nThe closest text in the file is at line ${best + 1}:\n${shown}`;
+}
+
 /**
  * Replace oldT with newT in text. Exact match first; if that finds nothing, match line by line
  * ignoring indentation and trailing spaces (a common slip for smaller models), and re-indent the
@@ -322,7 +367,10 @@ export function applyEdit(text, oldT, newT, all = false) {
     for (let j = 0; j < want.length && ok; j++) ok = norm(lines[i + j]) === norm(want[j]);
     if (ok) hits.push(i);
   }
-  if (!hits.length) return { error: 'old_text was not found in the file. Read the file again and copy the text exactly.' };
+  if (!hits.length) {
+    const near = closestLines(text, oldT);
+    return { error: `old_text was not found in the file.${near ? `${near}\nCopy the text exactly from these lines (or read the file again).` : ' Read the file again and copy the text exactly.'}` };
+  }
   if (hits.length > 1) return { error: `old_text was not found exactly, and matches ${hits.length} places when indentation is ignored. Read the file again and copy the text exactly.` };
   const at = hits[0];
   const indentOf = (l) => /^[ \t]*/.exec(l)[0];
@@ -732,6 +780,36 @@ const impl = {
     };
   },
 
+  async render_page({ target, widths, full_page: fullPage }, ctx) {
+    const t = String(target ?? '').trim();
+    if (!t) throw new ToolError('Give target: an HTML file in the project or an http(s) URL.');
+    const isUrl = /^https?:\/\//i.test(t);
+    if (!isUrl) {
+      const full = resolveSafe(ctx.cwd, t.replace(/^file:\/\//i, ''), [], ultra(ctx));
+      guardSecret(full, ultra(ctx));
+      if (!(await fs.stat(full).then((st) => st.isFile() || st.isDirectory(), () => false))) throw new ToolError(`${t} does not exist.`);
+    }
+    const list = (Array.isArray(widths) && widths.length ? widths : DEFAULT_WIDTHS).map(Number).filter((w) => w >= 200 && w <= 3840).slice(0, 4);
+    if (!list.length) throw new ToolError('widths must be between 200 and 3840 px.');
+    const ok = await permit(ctx, 'page renders', 'Render page', isUrl ? { kind: 'url', url: t } : { kind: 'path', path: t }, ask(`Allow opening ${t} in a browser?`, t));
+    if (!ok.ok) return denied(ok, ctx);
+    ctx.resumeSpinner?.('Rendering');
+    let r;
+    try {
+      r = await renderPage({ cwd: ctx.cwd, target: t, widths: list, fullPage, outDir: IMAGES_DIR, signal: ctx.signal });
+    } catch (e) {
+      throw new ToolError(`Could not render ${t}: ${String(e.message).split('\n')[0]}`);
+    } finally { ctx.pauseSpinner?.(); }
+    if (!r.available) return { summary: 'Playwright not installed: render skipped', result: NOT_AVAILABLE };
+    const issues = r.shots.reduce((n, s) => n + (s.findings.overflow > 1 ? 1 : 0) + s.findings.unlabelled.length + s.findings.noAlt.length + s.findings.unnamed.length + s.findings.lowContrast.length, 0) + r.consoleErrors.length;
+    return {
+      summary: `Rendered at ${list.join(', ')}px · ${issues ? `${issues} finding${issues === 1 ? '' : 's'}` : 'no automatic findings'}`,
+      result: reportText(r, t),
+      display: { kind: 'screenshot', target: t, shots: r.shots.map((s) => ({ width: s.width, path: s.path })) },
+      images: r.shots.map((s) => ({ path: s.path, mime: 'image/png' })),
+    };
+  },
+
   async web_search({ query, max_results = 8 }, ctx) {
     if (!String(query ?? '').trim()) throw new ToolError('query is empty.');
     const n = Math.max(1, Math.min(10, Number(max_results) || 8));
@@ -1042,13 +1120,14 @@ function runShell(command, cwd, signal) {
 export const LABELS = {
   read_file: 'Read', list_dir: 'List', search: 'Search', write_file: 'Write', append_file: 'Append', edit_file: 'Update',
   move_file: 'Move', run_command: 'Bash', web_fetch: 'Fetch', web_search: 'WebSearch', todo_write: 'Todos', use_skill: 'Skill',
-  ask_user: 'Ask', exit_plan_mode: 'Plan', task: 'Task', send_cavalry: 'Cavalry', send_infantry: 'Infantry',
+  ask_user: 'Ask', exit_plan_mode: 'Plan', task: 'Task', send_cavalry: 'Cavalry', send_infantry: 'Infantry', render_page: 'Render',
 };
 export function describeCall(name, args) {
   const label = LABELS[name] || name;
   const arg = name === 'run_command' ? truncate(String(args.command ?? '').split('\n')[0], 60)
     : name === 'search' ? `"${truncate(args.pattern ?? '', 40)}"${args.path ? ' in ' + args.path : ''}`
     : name === 'web_fetch' ? truncate(String(args.url ?? ''), 70)
+    : name === 'render_page' ? truncate(String(args.target ?? ''), 70)
     : name === 'web_search' ? `"${truncate(String(args.query ?? ''), 60)}"`
     : name === 'todo_write' ? `${Array.isArray(args.todos) ? args.todos.length : 0} items`
     : name === 'use_skill' ? String(args.name ?? '')

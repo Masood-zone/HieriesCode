@@ -24,17 +24,21 @@
 //   { type: 'agent_end', id, state, report, changedFiles, stats }
 // Events that happen inside an agent carry agent: { id, rank, parentId }; events without it are the
 // main session's own.
+import path from 'node:path';
 import { streamChat, isAbort, DEFAULT_IDLE_MS } from './api.js';
 import { enabledToolSchemas, runTool, runCheckCommand, describeCall, LABELS } from './tools.js';
 import { mcpSchemas, mcpCall } from './mcp.js';
 import { keysFor, resolveTarget, replyLimit } from './providers.js';
 import { runHooks } from './hooks.js';
-import { WRITE_TOOLS } from './permissions.js';
+import { WRITE_TOOLS, decide } from './permissions.js';
+import { deriveVerifyCommand } from './snapshot.js';
 import { shouldCompact, compactHistory, isContextOverflow, shouldPrune, pruneToolResults, estimateTokens } from './compact.js';
 import { triage, turnSettings } from './triage.js';
 import { beginTurn, endTurn } from './checkpoint.js';
 import { deploy, resetTurnCount } from './forces.js';
 import { agentKeys } from './keys.js';
+import { createStuckDetector } from './stuck.js';
+import { supportsVision } from './attachments.js';
 
 export { replyLimit };
 
@@ -56,6 +60,20 @@ export const MODE_LINE = {
 
 /** The note that tells the model which mode is on. */
 export const modeNote = (mode) => `<system-note>\n${MODE_LINE[mode] ?? MODE_LINE.auto}\n</system-note>`;
+
+/**
+ * How a senior engineer decides: shared by the full and compact prompts. Short on purpose (small
+ * models do worse with long rule lists); the details live in skills (debugging, frontend-design).
+ */
+export const JUDGMENT = `How to work (like a senior engineer):
+- Understand before changing: read the code around what you touch (callers and callees) and do it the way this project already does it (naming, layout, error handling, tests).
+- Make the smallest change that fully solves the task. Don't refactor, reformat or "improve" nearby code unless asked; mention it instead.
+- Decide small unknowns yourself and say what you assumed. Ask (ask_user) only when a wrong guess would be expensive or hard to undo. If the request rests on a wrong belief, explain instead of changing code.
+- Fix causes, not symptoms. For anything broken, load the debugging skill: reproduce first, one hypothesis at a time.
+- If the same approach fails twice, stop, re-read the evidence and try a different idea.
+- Prove it works: run the tests, type-check, build or the page after a change. "Should work" is not done.
+- For UI work, load the frontend-design skill and check how it renders.
+- In your summary, say what you verified, what you didn't and what you assumed. Never claim a check you didn't run.`;
 
 /** Below this many output tokens per reply, the model is told to write big files in parts. */
 const SMALL_OUTPUT = 16_000;
@@ -87,7 +105,9 @@ Use the tools to work on the project. Rules:
 - The permission mode is given in a <system-note>; follow the latest one. If the user denies an action, respect it.
 - Paths are relative to the project root.
 - Small, clear changes (a colour, a label, a value): make the edit directly, no plan.
-- Be brief. When done, say in one or two sentences what you did.`;
+- Be brief. When done, say in one or two sentences what you did.
+
+${JUDGMENT}`;
   }
   return head + `
 You can use tools to read, search, create and edit files, run shell commands, fetch web pages, search the web, track tasks, load skills, and start read-only sub-agents.
@@ -105,7 +125,9 @@ Rules:
 - Paths are relative to the project root.
 - Keep answers short and direct. Use Markdown sparingly (short lists, \`code\`, fenced code blocks).
 - Match the effort to the task. For a small, clear change (a colour, a label, a value, a rename in one file), find the spot, make the edit and stop: no plan, no todo list, no exploring beyond what the edit needs.
-- When the task is done, give a one or two sentence summary of what you did.`;
+- When the task is done, give a one or two sentence summary of what you did.
+
+${JUDGMENT}`;
 }
 
 /** Errors worth switching to the fallback model for: busy, down, unreachable, stalled or not allowed. */
@@ -216,8 +238,12 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
   const fallback = settingTarget(session, 'fallbackModel', emit);
   let active = null; // the fallback target once the main model has failed this turn
   let compactFailed = false;
-  let wroteFiles = false; // since the last verifyCommand run
+  let wroteFiles = false; // since the last verify run
+  const sinceVerify = new Set(); // files changed since the last verify run (relative paths)
+  const changedFiles = new Set(); // files changed this turn
   let verifyRuns = 0;
+  let reviewed = false; // the before-you-finish self-review ran this turn
+  const stuck = createStuckDetector(); // notices repeated failures within this turn
   const compact = async (why) => {
     emit({ type: 'notice', level: 'info', text: why });
     try {
@@ -347,8 +373,10 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
         emit({ type: 'notice', level: 'info', text: '(reply cut off at the max token limit)' });
       }
       if (!reply.toolCalls.length) {
-        // The model thinks it's done. If it changed files and the user set a verifyCommand, check.
+        // The model thinks it's done. If it changed files, run the project's check, then (for
+        // turns that aren't quick edits) one short self-review against the request.
         if (wroteFiles && (await verify())) continue;
+        if (selfReview()) continue;
         break;
       }
 
@@ -403,6 +431,8 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
     }
 
     let stop = false;
+    const renders = []; // screenshots from render_page, shown to the model after this reply's results
+    const vision = () => { const t = active ?? { provider: session.provider, model: session.model }; return supportsVision(t.provider, t.model); };
     for (const p of parsed) {
       if (stale()) return true;
       const { call, name } = p;
@@ -438,14 +468,39 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
         res = { ...res, result: `${res.result}\n\n${modeNote(res.switchMode)}` };
         emit({ type: 'mode', mode: res.switchMode });
       }
+      // Going round in circles (the same failing call again, edit/re-read loops): say so.
+      const stuckNote = res.denied ? null : stuck.record(name, p.args, !!res.isError);
+      if (stuckNote) {
+        res = { ...res, result: `${res.result}\n\n${stuckNote}` };
+        emit({ type: 'notice', level: 'info', text: 'Repeating itself: asked the model to step back and try a different approach' });
+      }
+      // Tool results are text: screenshots reach the model as a user message after this reply's results.
+      if (res.images?.length) {
+        if (vision()) { renders.push({ target: String(p.args.target ?? ''), images: res.images }); res = { ...res, result: `${res.result}\nThe screenshots follow in the next message.` }; }
+        else res = { ...res, result: `${res.result}\n(This model can't read images, so the screenshots were not sent: rely on the findings above.)` };
+      }
       emit({ type: 'tool_result', id: call.id, name, summary: res.summary, isError: !!res.isError, content: String(res.result), ...(res.display ? { display: res.display } : {}) });
       session.messages.push({ role: 'tool', tool_call_id: call.id, content: String(res.result) });
       if (!res.isError && WRITE_TOOLS.has(name)) {
         wroteFiles = true;
-        session.onWrite?.(name === 'move_file' ? p.args.to : p.args.path);
+        const target = name === 'move_file' ? p.args.to : p.args.path;
+        if (typeof target === 'string') {
+          const relPath = path.relative(session.cwd, path.resolve(session.cwd, target)).replace(/\\/g, '/');
+          sinceVerify.add(relPath);
+          changedFiles.add(relPath);
+        }
+        session.onWrite?.(target);
       }
       if (res.finalText) stats.result = res.finalText;
       if (res.stopTurn) stop = true;
+    }
+    if (renders.length && !stop && !stale()) {
+      const what = renders.map((r) => `${r.target} (${r.images.length} screenshot${r.images.length === 1 ? '' : 's'}, narrowest width first)`).join('; ');
+      session.messages.push({
+        role: 'user',
+        content: `<render>\nScreenshots from render_page: ${what}. Look for layout, spacing, alignment, wrapping, overflow and contrast problems; fix what you find and render again (at most 3 rounds).\n</render>`,
+        images: renders.flatMap((r) => r.images),
+      });
     }
     return stop;
   }
@@ -489,32 +544,67 @@ export async function runTurn(session, userInput, io = {}, signal = new AbortCon
   }
 
   /**
-   * Run settings.verifyCommand after the model changed files and says it is done. On failure the
-   * output goes back to the model to fix (at most verifyMaxAttempts times). Returns true to continue.
+   * After the model changed files and says it is done, run the project's check: settings.verifyCommand,
+   * or when that is unset, one derived from the project for the files changed (snapshot.js
+   * deriveVerifyCommand; only when the permission mode would run it without asking).
+   * verifyCommand: false turns this off. On failure the output goes back to the model to fix (at
+   * most verifyMaxAttempts times: default 2, or 1 for a derived check, which may have been failing
+   * before the change). Returns true to continue.
    */
   async function verify() {
-    const cmd = settings.verifyCommand;
-    if (!cmd || session.isSubagent || session.permissions?.mode === 'plan') return false;
-    const max = Number(settings.verifyMaxAttempts) >= 0 ? Number(settings.verifyMaxAttempts) : 2;
+    if (session.isSubagent || session.permissions?.mode === 'plan') return false;
+    let cmd = settings.verifyCommand;
+    const files = [...sinceVerify];
     wroteFiles = false;
+    sinceVerify.clear();
+    if (cmd === false || cmd === '') return false;
+    const auto = !cmd;
+    if (auto) {
+      cmd = deriveVerifyCommand(session.cwd, files);
+      if (!cmd || decide(session.permissions?.mode ?? 'auto', 'run_command', { command: cmd }, session.cwd) !== 'allow') return false;
+    }
+    const max = Number(settings.verifyMaxAttempts) >= 0 ? Number(settings.verifyMaxAttempts) : auto ? 1 : 2;
+    const label = auto ? 'Check' : 'verifyCommand';
     emit({ type: 'tool_use', id: `verify_${verifyRuns}`, name: 'run_command', input: { command: cmd } });
     io.resume?.('Checking');
     const r = await runCheckCommand(cmd, session.cwd, signal);
     io.pause?.();
     if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
     const ok = r.code === 0;
-    emit({ type: 'tool_result', id: `verify_${verifyRuns}`, name: 'run_command', isError: !ok, content: r.output, summary: ok ? `verifyCommand passed` : `verifyCommand failed (exit code ${r.code})`,
-      display: { kind: 'check', command: cmd, exitCode: r.code, attempt: verifyRuns + 1, maxAttempts: max } });
-    if (ok) return false;
+    emit({ type: 'tool_result', id: `verify_${verifyRuns}`, name: 'run_command', isError: !ok, content: r.output, summary: ok ? `${label} passed` : `${label} failed (exit code ${r.code})`,
+      display: { kind: 'check', command: cmd, exitCode: r.code, attempt: verifyRuns + 1, maxAttempts: max, auto } });
+    if (ok) { stuck.reset(); return false; }
     if (verifyRuns >= max) {
-      emit({ type: 'notice', level: 'warn', text: `verifyCommand still fails after ${max} fix attempt${max === 1 ? '' : 's'}; stopping here.` });
+      emit({ type: 'notice', level: 'warn', text: `${auto ? `The check (${cmd})` : 'verifyCommand'} still fails after ${max} fix attempt${max === 1 ? '' : 's'}; stopping here.` });
       return false;
     }
     verifyRuns++;
     session.messages.push({
       role: 'user',
-      content: `<verify>\nThe project's check \`${cmd}\` failed after your changes (exit code ${r.code}). Output:\n${r.output.slice(-8000)}\n</verify>\n` +
-        'Fix the cause of these failures, then finish. If a failure is unrelated to your change, say so instead of changing unrelated code.',
+      content: `<verify>\nThe project's check \`${cmd}\`${auto ? ' (run automatically because you changed code)' : ''} failed after your changes (exit code ${r.code}). Output:\n${r.output.slice(-8000)}\n</verify>\n` +
+        'Fix the cause of these failures, then finish. If a failure is unrelated to your change (it was already failing), say so instead of changing unrelated code.',
+    });
+    save();
+    return true;
+  }
+
+  /**
+   * Once per turn, for turns that changed files and weren't a quick edit: ask the model to check
+   * its diff against the request before it finishes (settings.selfReview: false turns it off).
+   * Returns true to continue.
+   */
+  function selfReview() {
+    if (reviewed || !changedFiles.size || level === 'simple' || session.isSubagent || settings.selfReview === false) return false;
+    if (session.permissions?.mode === 'plan') return false;
+    reviewed = true;
+    const list = [...changedFiles].slice(0, 20).join(', ') + (changedFiles.size > 20 ? `, and ${changedFiles.size - 20} more` : '');
+    session.messages.push({
+      role: 'user',
+      content: `<self-review>\nBefore you finish, check your work against the request. Files changed this turn: ${list}.\n` +
+        '- Is everything that was asked done, and nothing that wasn\'t (no unrequested refactors or reformatting)?\n' +
+        '- Any debug logging, temporary files or commented-out code left behind?\n' +
+        '- Does your summary match what you changed, and say what you verified and what you didn\'t?\n' +
+        'Fix anything that is off. Then give your final summary, short, without repeating this checklist.\n</self-review>',
     });
     save();
     return true;

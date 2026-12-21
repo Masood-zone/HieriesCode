@@ -54,11 +54,17 @@ export function topTree(cwd) {
   return rows;
 }
 
+/** The JavaScript package manager, from the lockfile ('npm' for a bare package.json), or null. */
+export function packageManager(cwd) {
+  const has = (f) => fs.existsSync(path.join(cwd, f));
+  return has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lockb') || has('bun.lock') ? 'bun' : has('package-lock.json') ? 'npm' : has('package.json') ? 'npm' : null;
+}
+
 /** Package manager and test/build commands, from lockfiles and package.json scripts. */
 export function toolchain(cwd) {
   const has = (f) => fs.existsSync(path.join(cwd, f));
   const out = [];
-  const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lockb') || has('bun.lock') ? 'bun' : has('package-lock.json') ? 'npm' : has('package.json') ? 'npm' : null;
+  const pm = packageManager(cwd);
   if (pm) {
     out.push(`Package manager: ${pm}`);
     try {
@@ -85,4 +91,39 @@ export function projectSnapshot(cwd, settings = {}) {
     (branch ? `Git branch: ${branch}\n` : '') +
     (tc.length ? tc.join('\n') + '\n' : '') +
     (tree.length ? `Top-level layout:\n${tree.join('\n')}` : '');
+}
+
+// ── Default self-check ──────────────────────────────────────────────────────
+const DOC_FILE = /\.(md|mdx|markdown|txt|rst|adoc|png|jpe?g|gif|svg|webp|ico|pdf|lock)$|(^|\/)(LICENSE|CHANGELOG|AUTHORS)[^/]*$/i;
+const TS_FILE = /\.(ts|tsx|mts|cts)$/i;
+const NPM_NO_TEST = /no test specified/;
+
+/**
+ * A check to run after the model changed `files` (paths relative to cwd), when the user set no
+ * verifyCommand: only what applies to those files. TypeScript files: the type-check (a
+ * "typecheck" script, else tsc --noEmit when TypeScript is installed). Source files: the test
+ * script, `cargo check` or `go vet ./...`. Docs, images and the like: nothing. Returns the command
+ * (parts joined with &&) or null.
+ */
+export function deriveVerifyCommand(cwd, files = []) {
+  const code = files.map((f) => String(f).replace(/\\/g, '/')).filter((f) => !DOC_FILE.test(f));
+  if (!code.length) return null;
+  const has = (f) => fs.existsSync(path.join(cwd, f));
+  const parts = [];
+  const pm = packageManager(cwd);
+  if (pm) {
+    let scripts = {};
+    try { scripts = JSON.parse(readText(path.join(cwd, 'package.json')) ?? '{}').scripts ?? {}; } catch { /* unreadable */ }
+    const script = (n) => (pm === 'yarn' ? `yarn run ${n}` : `${pm} run ${n}`);
+    if (code.some((f) => TS_FILE.test(f)) && has('tsconfig.json')) {
+      if (scripts.typecheck) parts.push(script('typecheck'));
+      else if (has('node_modules/.bin/tsc') || has('node_modules/typescript')) parts.push(pm === 'npm' ? 'npx tsc --noEmit' : `${pm} exec tsc --noEmit`);
+    }
+    const jsLike = code.some((f) => /\.(m?[jt]sx?|c[jt]s|vue|svelte|astro|json)$/i.test(f));
+    if (jsLike && scripts.test && !NPM_NO_TEST.test(scripts.test)) parts.push(pm === 'npm' ? 'npm test' : `${pm} test`);
+  }
+  if (has('Cargo.toml') && code.some((f) => /\.rs$/.test(f))) parts.push('cargo check');
+  if (has('go.mod') && code.some((f) => /\.go$/.test(f))) parts.push('go vet ./...');
+  if ((has('pyproject.toml') || has('pytest.ini') || has('setup.cfg')) && code.some((f) => /\.py$/.test(f)) && (has('tests') || has('test'))) parts.push('python -m pytest -q');
+  return parts.length ? parts.join(' && ') : null;
 }
