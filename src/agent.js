@@ -57,6 +57,20 @@ export const MODE_LINE = {
 /** The note that tells the model which mode is on. */
 export const modeNote = (mode) => `<system-note>\n${MODE_LINE[mode] ?? MODE_LINE.auto}\n</system-note>`;
 
+/**
+ * How a senior engineer decides: shared by the full and compact prompts. Short on purpose (small
+ * models do worse with long rule lists); the details live in skills (debugging, frontend-design).
+ */
+export const JUDGMENT = `How to work (like a senior engineer):
+- Understand before changing: read the code around what you touch (callers and callees) and do it the way this project already does it (naming, layout, error handling, tests).
+- Make the smallest change that fully solves the task. Don't refactor, reformat or "improve" nearby code unless asked; mention it instead.
+- Decide small unknowns yourself and say what you assumed. Ask (ask_user) only when a wrong guess would be expensive or hard to undo. If the request rests on a wrong belief, explain instead of changing code.
+- Fix causes, not symptoms. For anything broken, load the debugging skill: reproduce first, one hypothesis at a time.
+- If the same approach fails twice, stop, re-read the evidence and try a different idea.
+- Prove it works: run the tests, type-check, build or the page after a change. "Should work" is not done.
+- For UI work, load the frontend-design skill and check how it renders.
+- In your summary, say what you verified, what you didn't and what you assumed. Never claim a check you didn't run.`;
+
 /** Below this many output tokens per reply, the model is told to write big files in parts. */
 const SMALL_OUTPUT = 16_000;
 
@@ -87,7 +101,9 @@ Use the tools to work on the project. Rules:
 - The permission mode is given in a <system-note>; follow the latest one. If the user denies an action, respect it.
 - Paths are relative to the project root.
 - Small, clear changes (a colour, a label, a value): make the edit directly, no plan.
-- Be brief. When done, say in one or two sentences what you did.`;
+- Be brief. When done, say in one or two sentences what you did.
+
+${JUDGMENT}`;
   }
   return head + `
 You can use tools to read, search, create and edit files, run shell commands, fetch web pages, search the web, track tasks, load skills, and start read-only sub-agents.
@@ -105,7 +121,9 @@ Rules:
 - Paths are relative to the project root.
 - Keep answers short and direct. Use Markdown sparingly (short lists, \`code\`, fenced code blocks).
 - Match the effort to the task. For a small, clear change (a colour, a label, a value, a rename in one file), find the spot, make the edit and stop: no plan, no todo list, no exploring beyond what the edit needs.
-- When the task is done, give a one or two sentence summary of what you did.`;
+- When the task is done, give a one or two sentence summary of what you did.
+
+${JUDGMENT}`;
 }
 
 /** Errors worth switching to the fallback model for: busy, down, unreachable, stalled or not allowed. */

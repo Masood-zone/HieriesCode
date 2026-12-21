@@ -15,7 +15,7 @@ fs.mkdirSync(project);
 
 const { applyEdit, runTool, runCheckCommand } = await import('../src/tools.js');
 const { pruneToolResults } = await import('../src/compact.js');
-const { runTurn, systemPrompt, modeNote, abandonTurn } = await import('../src/agent.js');
+const { runTurn, systemPrompt, modeNote, abandonTurn, JUDGMENT } = await import('../src/agent.js');
 const { projectSnapshot, gitBranch } = await import('../src/snapshot.js');
 
 // ── Mock model server ───────────────────────────────────────────────────────
@@ -140,7 +140,16 @@ test('system prompt has no mode in it; the mode goes on the user message when it
   assert.equal(systemPrompt('/p', { maxTokens: 65536 }), systemPrompt('/p', { maxTokens: 65536 }));
   assert.doesNotMatch(systemPrompt('/p', { maxTokens: 65536 }), /append_file in later calls/);
   assert.match(systemPrompt('/p', { maxTokens: 8192 }), /append_file in later calls/);
-  assert.ok(systemPrompt('/p', { style: 'compact' }).length < systemPrompt('/p').length / 2);
+  // Both styles carry the same judgment block; compact's own rules stay under half of full's.
+  for (const style of ['full', 'compact']) {
+    assert.ok(systemPrompt('/p', { style }).includes(JUDGMENT), `${style} has the judgment block`);
+    assert.equal(systemPrompt('/p', { style }), systemPrompt('/p', { style }), `${style} is byte-stable`);
+  }
+  assert.ok(systemPrompt('/p', { style: 'compact' }).length - JUDGMENT.length < (systemPrompt('/p').length - JUDGMENT.length) / 2);
+  assert.match(JUDGMENT, /smallest change/);
+  assert.match(JUDGMENT, /debugging skill/);
+  assert.match(JUDGMENT, /frontend-design skill/);
+  assert.ok(JUDGMENT.split('\n').length <= 10, 'the judgment block stays short');
   reset(() => ({ content: 'hi' }));
   const s = session();
   await runTurn(s, 'one', {});
