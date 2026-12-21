@@ -783,3 +783,34 @@ test('bundled commands and agents load at the lowest priority', async () => {
   fs.writeFileSync(path.join(dir, '.hierieschat', 'commands', 'todo.md'), 'mine');
   assert.equal(loadCustomCommands(dir, settings).get('todo').scope, 'project');
 });
+
+test('context overflow: NVIDIA NIM / vLLM errors are recognized and their sizes learned', async () => {
+  const { isContextOverflow, overflowSizes, learnFromOverflow, currentTokens, shouldCompact } = await import('../src/compact.js');
+  const nim = new Error('NVIDIA NIM: The decoder prompt (length 1119382) is longer than the maximum model length of 1048576. Make sure that `max_model_len` is no smaller than the number of text tokens plus multimodal tokens.');
+  assert.ok(isContextOverflow(nim));
+  assert.deepEqual(overflowSizes(nim), { window: 1048576, prompt: 1119382 });
+  assert.deepEqual(overflowSizes(new Error("This model's maximum context length is 32768 tokens. However, you requested 40000 tokens (35000 in the messages, 5000 in the completion).")), { window: 32768, prompt: 35000 });
+  assert.deepEqual(overflowSizes(new Error('prompt is too long: 210000 tokens > 200000 maximum')), { window: 200000, prompt: 210000 });
+
+  // The estimate said ~half of what NIM counted: after the error, checks use the real figures.
+  const messages = [{ role: 'system', content: 'sys' }];
+  for (let i = 0; i < 6; i++) messages.push({ role: i % 2 ? 'assistant' : 'user', content: 'x'.repeat(400_000) });
+  const session = { messages, settings: {} };
+  learnFromOverflow(session, nim, 600_000);
+  assert.equal(session.contextWindow, 1048576);
+  assert.ok(session.tokenRatio > 1.8);
+  assert.ok(currentTokens(session) >= 1119382);
+  assert.ok(await shouldCompact(session));
+});
+
+test('context estimate counts images and leaves room for max_tokens', async () => {
+  const { estimateTokens, IMAGE_TOKENS, shouldCompact } = await import('../src/compact.js');
+  const plain = estimateTokens([{ role: 'user', content: 'look' }]);
+  const withImages = estimateTokens([{ role: 'user', content: 'look', images: [{ path: '/a.png' }, { path: '/b.png' }] }]);
+  assert.ok(withImages - plain >= 2 * IMAGE_TOKENS - 20);
+  // 128k window, 64k replies: 80% (102k) of history plus a 64k reply would not fit, so compact at 64k.
+  const messages = [{ role: 'system', content: 's' }];
+  for (let i = 0; i < 4; i++) messages.push({ role: i % 2 ? 'assistant' : 'user', content: 'y'.repeat(70_000) });
+  assert.ok(await shouldCompact({ messages, settings: {}, contextWindow: 128_000, maxTokens: 65_536 }));
+  assert.ok(!(await shouldCompact({ messages, settings: {}, contextWindow: 128_000, maxTokens: 8_192 })));
+});
