@@ -1,0 +1,1 @@
+{ "result": "The cache was keyed by item only, so the first currency asked for was returned for every other one. Keyed it by item and currency; tests pass.", "num_requests": 6 }

@@ -1,0 +1,20 @@
+:root {
+  --ink: #1f2d1f; --muted: #4a5a4a; --paper: #f7f5ef; --brand: #2f5d3a; --on-brand: #ffffff;
+  --line: #c9d3c4; --space-1: 4px; --space-2: 8px; --space-3: 16px; --space-4: 24px; --space-5: 48px;
+  --radius: 8px; --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 var(--font); }
+.page { max-width: 640px; margin: 0 auto; padding: var(--space-5) var(--space-3); display: grid; gap: var(--space-4); }
+h1 { margin: 0; font-size: 2.4rem; line-height: 1.1; color: var(--brand); }
+.pitch { margin: var(--space-2) 0 0; color: var(--muted); }
+.reasons ul { margin: 0; padding-left: var(--space-4); }
+.cover { width: 100%; height: auto; border-radius: var(--radius); }
+.signup { display: grid; gap: var(--space-2); }
+.signup input { font: inherit; padding: var(--space-2) var(--space-3); border: 1px solid var(--muted); border-radius: var(--radius); min-height: 44px; }
+.optional { color: var(--muted); font-size: 0.9em; }
+button { font: inherit; font-weight: 600; min-height: 44px; margin-top: var(--space-2); padding: var(--space-2) var(--space-4); border: 0; border-radius: var(--radius); background: var(--brand); color: var(--on-brand); cursor: pointer; }
+button:hover { filter: brightness(1.1); }
+input:focus-visible, button:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.footer { text-align: center; color: var(--muted); padding: var(--space-4) var(--space-3); border-top: 1px solid var(--line); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
