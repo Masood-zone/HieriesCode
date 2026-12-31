@@ -1,5 +1,7 @@
 # HieriesChat CLI (`h-chat`)
 
+**Website and docs: [hieriescodesite.vercel.app](https://hieriescodesite.vercel.app)**
+
 An AI coding agent for your terminal **and your browser**. Ask it something in plain language and it reads your project, edits and creates files, and runs commands, asking you before it changes anything. It uses NVIDIA NIM models by default (`qwen/qwen4-35b-a3b`; also `moonshotai/kimi-k3.1-pro` with a 400K-token context, `nvidia/nemotron-3.5-super-vl-120b-a12b` and `z-ai/glm-5.3-flash`) and works with other providers too.
 
 ```
