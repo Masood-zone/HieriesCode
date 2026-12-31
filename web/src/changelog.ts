@@ -4,6 +4,12 @@ export interface Release { version: string; date: string; summary: string; added
 
 export const CHANGELOG: Release[] = [
   {
+    version: '2.14.1', date: '2026-12-31',
+    summary: 'HieriesCode has a website: hieriescodesite.vercel.app.',
+    added: [],
+    updated: ['The README and the npm page link to the new website and docs.'],
+  },
+  {
     version: '2.14.0', date: '2026-12-21',
     summary: 'Pasting images no longer ends in "503 Service Unavailable".',
     added: [
