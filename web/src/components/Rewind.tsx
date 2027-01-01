@@ -5,6 +5,7 @@ import { TriangleAlert } from 'lucide-react';
 import { api, ApiError, type RewindTurn } from '../api';
 import { shortAgo } from './Sidebar';
 import { useDialog } from './useDialog';
+import { Backdrop } from './Motion';
 
 export function RewindDialog({ sessionId, pick = 'newest', onClose }: { sessionId: string; pick?: 'newest' | 'oldest'; onClose: () => void }) {
   const [turns, setTurns] = useState<RewindTurn[] | null>(null);
@@ -32,7 +33,7 @@ export function RewindDialog({ sessionId, pick = 'newest', onClose }: { sessionI
   };
 
   return (
-    <div className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-text/25 p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    <Backdrop onClose={onClose}
       onKeyDown={(e) => {
         dialog.onKeyDown(e);
         if (e.defaultPrevented || !turns?.length) return;
@@ -40,7 +41,7 @@ export function RewindDialog({ sessionId, pick = 'newest', onClose }: { sessionI
         if (e.key === 'ArrowUp') { e.preventDefault(); setSel((sel + turns.length - 1) % turns.length); }
         if (e.key === 'Enter' && e.target === list.current) { e.preventDefault(); void rewind(); } // not when a button has focus
       }}>
-      <div ref={dialog.ref} role="dialog" aria-modal="true" aria-labelledby="rewind-title" className="animate-pop-center w-full max-w-[680px] overflow-hidden rounded-[20px] border border-border bg-surface shadow-composer">
+      <div ref={dialog.ref} role="dialog" aria-modal="true" aria-labelledby="rewind-title" className="w-full max-w-[680px] overflow-hidden rounded-[20px] border border-border bg-surface shadow-composer">
         <div className="px-7 pt-7">
           <h2 id="rewind-title" className="font-display text-[22px] font-semibold">Rewind to an earlier message</h2>
           <p className="mt-1.5 text-[15px] text-muted">Files go back to how they were before the message you pick. The conversation is kept.</p>
@@ -89,6 +90,6 @@ export function RewindDialog({ sessionId, pick = 'newest', onClose }: { sessionI
           </button>
         </div>
       </div>
-    </div>
+    </Backdrop>
   );
 }

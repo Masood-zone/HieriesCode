@@ -39,7 +39,7 @@
 }
 
 /* Dark theme: the same palette at night. The .dark class lands on <html> from theme.ts (or the
-   inline script in index.html before first paint), and every token below re-points the Tailwind
+   theme-boot.js before first paint), and every token below re-points the Tailwind
    colour names, so components need no changes. Contrast targets match the light theme: muted and
    faint stay 4.5:1 or better on bg, sidebar and surface. */
 .dark {
@@ -76,7 +76,6 @@
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slide-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .animate-pop { animation: pop-in 140ms ease-out; transform-origin: bottom left; }
-.animate-pop-center { animation: pop-in 160ms ease-out; transform-origin: center; }
 .animate-fade { animation: fade-in 140ms ease-out; }
 .animate-slide-up { animation: slide-up 160ms ease-out; }
 
@@ -92,6 +91,7 @@
     line-height: 1.55;
   }
   :focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; }
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--color-faint) 55%, transparent) transparent; }
   ::selection { background: var(--color-gold); color: var(--color-on-primary); }
   /* Code shows the characters typed: no => to ⇒ ligatures. */
   .font-mono, code, pre, kbd { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }

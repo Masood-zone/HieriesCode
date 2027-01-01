@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api, type Mode, type PermissionRequest } from '../api';
 import { PermissionCard, permissionReason, permissionTitle } from './Approval';
@@ -106,7 +106,7 @@ describe('mode pill', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('alertdialog', { name: 'Turn on UltraCode?' })).toBeTruthy();
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull()); // it fades out first
     expect(onChange).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole('button', { name: /Plan/ }));

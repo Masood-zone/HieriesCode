@@ -2,6 +2,7 @@
 import { Plus, RefreshCw, X } from 'lucide-react';
 import { CHANGELOG, BUILD_VERSION } from '../changelog';
 import { useDialog } from './useDialog';
+import { Backdrop } from './Motion';
 
 function List({ title, icon, items, tone }: { title: string; icon: React.ReactNode; items: string[]; tone: string }) {
   if (!items.length) return null;
@@ -18,9 +19,9 @@ function List({ title, icon, items, tone }: { title: string; icon: React.ReactNo
 export function ChangelogDialog({ onClose }: { onClose: () => void }) {
   const { ref, onKeyDown } = useDialog(onClose);
   return (
-    <div className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-text/25 p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <Backdrop onClose={onClose}>
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby="changelog-title" onKeyDown={onKeyDown}
-        className="animate-pop-center w-full max-w-[600px] overflow-hidden rounded-[20px] border border-border bg-surface shadow-composer">
+        className="w-full max-w-[600px] overflow-hidden rounded-[20px] border border-border bg-surface shadow-composer">
         <div className="flex items-start px-7 pt-6">
           <h2 id="changelog-title" className="flex-1 font-display text-[22px] font-semibold">What’s new</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="rounded-control p-1.5 text-muted hover:bg-sidebar hover:text-text"><X size={18} /></button>
@@ -40,6 +41,6 @@ export function ChangelogDialog({ onClose }: { onClose: () => void }) {
           ))}
         </div>
       </div>
-    </div>
+    </Backdrop>
   );
 }

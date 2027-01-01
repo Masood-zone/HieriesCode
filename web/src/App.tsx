@@ -30,6 +30,7 @@ import { SidePanel, type PanelTab } from './components/SidePanel';
 import { forcesSummary } from './components/Agents';
 import { allItems } from './transcript';
 import { RewindDialog } from './components/Rewind';
+import { MotionRoot, Presence, Rise } from './components/Motion';
 import { SideQuestion } from './components/SideQuestion';
 import { SettingsPage } from './components/Settings';
 import { DisconnectedBanner, EmptyProject, NoKeyBanner, RetryBanner, UpdateToast } from './components/States';
@@ -52,24 +53,24 @@ export default function App() {
   // chat) lands back on the conversation instead of a fresh Home screen.
   const [target, setTarget] = useState<Target>(() => ({ key: 0, cwd: startFolder(), resume: lastSessionFor(startFolder()) }));
   const go = useCallback((t: SessionTarget) => setTarget((cur) => ({ key: cur.key + 1, cwd: t.cwd ?? null, resume: t.resume ?? null })), []);
-  const [title, setTitle] = useState<string | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
   if (!hasToken()) return <NoToken />;
   if (!desktop) return <><SessionView key={target.key} target={target} go={go} /><UpdateToast /></>;
   // The desktop window: its own title bar, and a folder the user chose before anything else. The
   // Store updates the app, so there is no update toast.
   return (
     <div className="flex h-full flex-col">
-      <TitleBar title={target.cwd ? title : null} />
+      <TitleBar folder={target.cwd ? folder : null} />
       <div className="min-h-0 flex-1">
         {target.cwd
-          ? <SessionView key={target.key} target={target} go={go} onTitle={setTitle} />
+          ? <SessionView key={target.key} target={target} go={go} onFolder={setFolder} />
           : <ChooseFolder onOpen={(cwd) => go({ cwd })} />}
       </div>
     </div>
   );
 }
 
-function SessionView({ target, go, onTitle }: { target: Target; go: (t: SessionTarget) => void; /** The desktop title bar shows the session's name. */ onTitle?: (title: string) => void }) {
+function SessionView({ target, go, onFolder }: { target: Target; go: (t: SessionTarget) => void; /** The desktop title bar names the project. */ onFolder?: (name: string | null) => void }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const s = useSession(target, () => setRefreshKey((k) => k + 1));
   const { info, state } = s;
@@ -132,7 +133,7 @@ function SessionView({ target, go, onTitle }: { target: Target; go: (t: SessionT
       : undefined,
   });
 
-  useEffect(() => { onTitle?.(title); }, [onTitle, title]);
+  useEffect(() => { onFolder?.(info?.folder ?? null); }, [onFolder, info?.folder]);
   useEffect(() => { if (info?.cwd) desktop?.folderOpened(info.cwd); }, [info?.cwd]);
   // The tray menu and notifications. Read through a ref, so the listener always sees the current session.
   const onCommand = useRef<(c: DesktopCommand) => void>(() => {});
@@ -293,15 +294,15 @@ function SessionView({ target, go, onTitle }: { target: Target; go: (t: SessionT
                   )}
                 {/* A permission card takes the composer's place until it is answered (screen 04). */}
                 {info && permission?.type === 'permission_request'
-                  ? <PermissionCard key={permission.id} sessionId={info.id} request={permission} mode={mode} />
+                  ? <MotionRoot><Rise key={permission.id}><PermissionCard sessionId={info.id} request={permission} mode={mode} /></Rise></MotionRoot>
                   : composerEl}
               </div>
             </div>
-            {panel && info && (
-              <SidePanel tab={panel} onTab={setPanel} onClose={() => setPanel(null)} overlay={narrow}
+            <Presence>{panel && info && (
+              <SidePanel key="panel" tab={panel} onTab={setPanel} onClose={() => setPanel(null)} overlay={narrow}
                 info={info} items={allItems(state)} agents={state.agents} agentOrder={state.agentOrder} rate={state.rate} todos={state.todos} mode={mode} running={state.running} busy={state.busy}
                 onMode={s.setMode} onOpenModel={() => setPicker(true)} onCompact={compact} onRevertAll={() => setRewind('oldest')} />
-            )}
+            )}</Presence>
           </div>
         )}
         {dragging && (
@@ -312,9 +313,11 @@ function SessionView({ target, go, onTitle }: { target: Target; go: (t: SessionT
           </div>
         )}
       </main>
-      {rewind && info && <RewindDialog sessionId={info.id} pick={rewind} onClose={() => setRewind(null)} />}
-      {shortcuts && <ShortcutsDialog onClose={() => setShortcuts(false)} />}
-      {changelog && <ChangelogDialog onClose={() => { markReleaseSeen(); setChangelog(false); }} />}
+      <Presence>
+        {rewind && info && <RewindDialog key="rewind" sessionId={info.id} pick={rewind} onClose={() => setRewind(null)} />}
+        {shortcuts && <ShortcutsDialog key="shortcuts" onClose={() => setShortcuts(false)} />}
+        {changelog && <ChangelogDialog key="changelog" onClose={() => { markReleaseSeen(); setChangelog(false); }} />}
+      </Presence>
       {/* Tell screen readers when HieriesCode is waiting for an answer. */}
       <div aria-live="assertive" className="sr-only">{permission ? `HieriesCode needs your approval: ${permission.title}` : plan ? 'The plan is ready for your review.' : question ? 'HieriesCode has questions for you.' : ''}</div>
     </div>

@@ -8,6 +8,7 @@ import { QuestionCard } from './QuestionCard';
 import { AnswerBlock, RewoundRow, SkillLoadedRow, CommandsRow, CompactedDivider, ExploreRow, NoticeRow, TasksCard, ThinkingRow, TurnFooter, UserBlock } from './blocks';
 import { MessageEdit } from './MessageEdit';
 import { AgentsProvider, ToolOrAgent } from './Agents';
+import { MotionRoot, Rise } from './Motion';
 
 /** The latest task list written during a turn, if any. */
 function turnTodos(turn: Turn): Todo[] | null {
@@ -83,7 +84,7 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
   const editTurn = editing ? shownUserIndex.indexOf(editing.index) : -1;
 
   return (
-    <AgentsProvider value={{ agents, order: agentOrder, sessionId }}>
+    <MotionRoot><AgentsProvider value={{ agents, order: agentOrder, sessionId }}>
     <div className="relative flex min-h-0 flex-1 flex-col">
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto"
       onScroll={(e) => {
@@ -107,7 +108,7 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
           const isEditing = editing !== null && ui === editing.index && turn.user;
           const dimmed = editTurn !== -1 && i > editTurn;
           return (
-            <article key={turn.key} className={`flex flex-col gap-3 ${dimmed ? 'pointer-events-none opacity-40 select-none' : ''}`}>
+            <article key={turn.key} className={dimmed ? 'pointer-events-none opacity-40 select-none' : undefined}><Rise still={!live} className="flex flex-col gap-3">
               {todos && live && <TasksCard todos={todos} live />}
               {turn.user && !isEditing && (
                 <UserBlock item={turn.user} onEdit={onEditStart && !editing ? () => onEditStart(ui, turn.user!.text) : undefined} />
@@ -133,7 +134,7 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
                   default: return null;
                 }
               })}
-            </article>
+            </Rise></article>
           );
         })}
       </div>
@@ -154,6 +155,6 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
       </div>
     )}
     </div>
-    </AgentsProvider>
+    </AgentsProvider></MotionRoot>
   );
 }

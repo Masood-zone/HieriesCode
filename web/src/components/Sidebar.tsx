@@ -371,7 +371,7 @@ export function Rail({ onNew, onSessions, onSettings, settingsOpen, onExpand }: 
   const btn = 'flex h-10 w-10 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-text';
   return (
     <nav aria-label="App" className="flex w-14 shrink-0 flex-col items-center gap-2 border-r border-border bg-sidebar py-4">
-      <LogoMark size={28} title="HieriesCode" />
+      {platform.kind === 'web' && <LogoMark size={28} title="HieriesCode" />}
       {onExpand && <button type="button" onClick={onExpand} aria-label="Show sidebar" title={`Show sidebar (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}B)`} className={`${btn} mt-1`}><PanelLeftOpen size={18} /></button>}
       <button type="button" onClick={onNew} aria-label="New session" title="New session" className={`${btn} mt-3 bg-gold-tint text-text`}><Plus size={18} /></button>
       <button type="button" onClick={onSessions} aria-label="Sessions" title="Sessions" className={btn}><MessageSquare size={18} /></button>
