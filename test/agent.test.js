@@ -253,6 +253,15 @@ test('a stopped command returns right away', async () => {
   assert.match(r.output, /interrupted by user/);
 });
 
+test('a stop also ends what the command started', { skip: process.platform === 'win32' && 'taskkill /T does this on Windows' }, async () => {
+  const ac = new AbortController();
+  const p = runCheckCommand('sleep 30 & echo "pid=$!"; wait', project, ac.signal);
+  setTimeout(() => ac.abort(), 1000);
+  const pid = Number(/pid=(\d+)/.exec((await p).output)[1]);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
+
 test('abandonTurn closes off the conversation, and the abandoned turn leaves it alone', async () => {
   // The slow page stands in for a tool call that doesn't respond to a stop.
   reset((_p, i) => (i === 0 ? { calls: [['web_fetch', { url: `${base}/slow` }]] } : { content: 'late' }));

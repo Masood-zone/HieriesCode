@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { Menu, nativeImage, nativeTheme, Tray } from 'electron';
 import type { Activity, Command, RecentSession } from '../shared/types.js';
+import { show as notify } from './notify.js';
 import { paths } from './paths.js';
 import type { Release } from './update.js';
 
@@ -17,6 +18,7 @@ export interface TrayActions {
 
 type Look = 'idle' | 'working' | 'needs-you';
 const MAX_TITLE = 48;
+const { platform } = process;
 const label = (title: string | null): string => {
   const t = (title || 'Untitled session').replace(/&/g, '&&'); // a single & marks a shortcut letter in a menu
   return t.length > MAX_TITLE ? `${t.slice(0, MAX_TITLE - 1)}…` : t;
@@ -30,7 +32,7 @@ export class AppTray {
 
   constructor(private readonly actions: TrayActions) {
     this.tray = new Tray(this.icon('idle'));
-    this.tray.on('click', actions.toggle);
+    if (platform !== 'darwin') this.tray.on('click', actions.toggle); // on a Mac a click opens the menu
     nativeTheme.on('updated', this.update);
     this.update();
   }
@@ -42,6 +44,13 @@ export class AppTray {
 
   /** The first time the window closes to the tray, say where it went. */
   explain(): void {
+    if (platform !== 'win32') { // only Windows has balloons
+      const body = platform === 'darwin'
+        ? 'It keeps working in the menu bar. To close it fully, click its icon there and choose Quit.'
+        : 'It keeps working in the background. Open HieriesCode again to bring the window back, or choose Quit in its tray menu.';
+      notify({ id: 'tray', cwd: '', title: 'HieriesCode is still running', body }, this.actions.show);
+      return;
+    }
     this.tray.displayBalloon({ title: 'HieriesCode is still running', content: 'It keeps working here in the tray. To close it fully, right-click this icon and choose Quit.', iconType: 'info' });
   }
 
@@ -56,7 +65,10 @@ export class AppTray {
   }
 
   private icon(look: Look): Electron.NativeImage {
-    const taskbar = nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark' : 'light';
+    // macOS colours "template" images itself, to suit the menu bar.
+    if (platform === 'darwin') return nativeImage.createFromPath(path.join(paths.trayIcons, `${look}Template.png`));
+    // Linux doesn't say how its panel looks; Ubuntu's and GNOME's are dark in both themes.
+    const taskbar = platform === 'linux' || nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark' : 'light';
     return nativeImage.createFromPath(path.join(paths.trayIcons, `${look}-${taskbar}.png`));
   }
 

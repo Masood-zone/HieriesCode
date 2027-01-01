@@ -1,15 +1,22 @@
+# Tests and packages the desktop app on every system it runs on. desktop-release.yml uses it too.
 name: Desktop
 
 on:
   pull_request:
-    paths: ['desktop/**', 'web/**', 'src/**', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'web/**', 'src/**', '.github/workflows/desktop*.yml']
   push:
     branches: [main]
-    paths: ['desktop/**', 'web/**', 'src/**', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'web/**', 'src/**', '.github/workflows/desktop*.yml']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: desktop
 
 jobs:
   windows:
@@ -19,33 +26,97 @@ jobs:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: '**/pnpm-lock.yaml'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm web:build
-      - run: pnpm web:test
-      - run: node --import ./test/setup.js --test test/server.test.js test/store.test.js test/mcp.test.js
-      - run: pnpm install --frozen-lockfile
-        working-directory: desktop
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: '**/pnpm-lock.yaml' }
+      - run: pnpm install --frozen-lockfile && pnpm web:build && pnpm web:test
+        working-directory: .
+      - run: node --import ./test/setup.js --test test/server.test.js test/store.test.js test/mcp.test.js test/agent.test.js
+        working-directory: .
       # Electron downloads itself on first use. Do it once here: test files run side by side and would collide.
-      - run: pnpm exec install-electron
-        working-directory: desktop
-      - run: pnpm fire
-        working-directory: desktop
+      - run: pnpm install --frozen-lockfile && pnpm exec install-electron && pnpm fire
       - run: pnpm test
-        working-directory: desktop
       - run: pnpm appx
-        working-directory: desktop
+      - run: pnpm installer
       - name: Test the packaged app, outside the repo
-        shell: pwsh
-        working-directory: desktop
         run: |
-          Copy-Item release/win-unpacked "$env:RUNNER_TEMP/app" -Recurse
-          $env:HIERIES_TEST_APP = "$env:RUNNER_TEMP/app/HieriesCode.exe"
-          node --test "test/*.test.mjs"
+          cp -r release/win-unpacked "$RUNNER_TEMP/app"
+          HIERIES_TEST_APP="$RUNNER_TEMP/app/HieriesCode.exe" node --test "test/*.test.mjs"
       - uses: actions/upload-artifact@v4
-        with:
-          name: store-package-x64
-          path: desktop/release/*.appx
+        with: { name: store-package-x64, path: desktop/release/*.appx, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: download-windows, path: desktop/release/HieriesCode-Setup-*-x64.exe, if-no-files-found: error }
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-latest, script: dmg }
+          - { arch: x64, runner: macos-15-intel, script: 'dmg:x64' }
+    name: mac (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: '**/pnpm-lock.yaml' }
+      - run: pnpm install --frozen-lockfile && pnpm web:build
+        working-directory: .
+      - run: node --import ./test/setup.js --test test/server.test.js test/store.test.js test/mcp.test.js test/agent.test.js
+        working-directory: .
+      - run: pnpm install --frozen-lockfile && pnpm exec install-electron
+      - run: pnpm test
+      - run: pnpm run ${{ matrix.script }}
+      - name: Install the app from its disk image and check its signature
+        run: |
+          hdiutil attach release/HieriesCode-*-${{ matrix.arch }}.dmg -nobrowse -mountpoint "$RUNNER_TEMP/dmg"
+          cp -R "$RUNNER_TEMP/dmg/HieriesCode.app" "$RUNNER_TEMP/HieriesCode.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/HieriesCode.app"
+          lipo -archs "$RUNNER_TEMP/HieriesCode.app/Contents/MacOS/HieriesCode"
+          /usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$RUNNER_TEMP/HieriesCode.app/Contents/Info.plist"
+      - name: Test the packaged app, outside the repo
+        run: |
+          # The tests from source made this Keychain entry. macOS would ask before another program may read it.
+          security delete-generic-password -s 'HieriesCode Safe Storage' || true
+          HIERIES_TEST_APP="$RUNNER_TEMP/HieriesCode.app/Contents/MacOS/HieriesCode" node --test "test/*.test.mjs"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'download-mac-${{ matrix.arch }}', path: 'desktop/release/HieriesCode-*-${{ matrix.arch }}.dmg', if-no-files-found: error }
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # What a GNOME desktop has: a screen, a session bus and an unlocked keyring.
+      IN_DESKTOP: dbus-run-session -- xvfb-run -a bash -c 'printf "\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null; export XDG_CURRENT_DESKTOP=GNOME; exec "$@"' --
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: '**/pnpm-lock.yaml' }
+      - run: sudo apt-get update && sudo apt-get install -y xvfb dbus gnome-keyring desktop-file-utils
+      - run: pnpm install --frozen-lockfile && pnpm web:build
+        working-directory: .
+      - run: node --import ./test/setup.js --test test/server.test.js test/store.test.js test/mcp.test.js test/agent.test.js
+        working-directory: .
+      - run: pnpm install --frozen-lockfile && pnpm exec install-electron
+      - name: Test from source
+        run: |
+          # Ubuntu lets only known programs make a sandbox. The package brings a profile for that; the source has none.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          eval "$IN_DESKTOP pnpm test"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+      - run: pnpm deb
+      - name: Install the package
+        run: |
+          sudo apt-get install -y ./release/HieriesCode-*-amd64.deb
+          command -v hieriescode
+          desktop-file-validate /usr/share/applications/hieriescode.desktop
+      - name: Test the installed app
+        run: eval "HIERIES_TEST_APP=/opt/HieriesCode/hieriescode $IN_DESKTOP node --test 'test/*.test.mjs'"
+      - name: Remove the package
+        run: |
+          sudo apt-get remove -y hieriescode-desktop
+          test ! -e /opt/HieriesCode/hieriescode
+      - uses: actions/upload-artifact@v4
+        with: { name: download-linux, path: desktop/release/HieriesCode-*-amd64.deb, if-no-files-found: error }

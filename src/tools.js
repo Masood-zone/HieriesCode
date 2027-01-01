@@ -1077,12 +1077,28 @@ export async function runCheckCommand(command, cwd, signal) {
   return { code: r.code, output: cap(r.output.trim()) };
 }
 
+// On macOS and Linux each command gets a process group of its own, so a stop reaches what it started too.
+// Closing the terminal then no longer reaches them by itself, so they are stopped when we exit.
+const groups = new Set();
+function killGroup(pid, sig) { try { process.kill(-pid, sig); } catch { /* already gone */ } }
+let watchingExit = false;
+function trackGroup(pid) {
+  groups.add(pid);
+  if (watchingExit) return;
+  watchingExit = true;
+  process.on('exit', () => { for (const g of groups) killGroup(g, 'SIGKILL'); });
+  for (const [sig, code] of [['SIGHUP', 129], ['SIGTERM', 143]]) {
+    process.on(sig, () => { if (process.listenerCount(sig) === 1) process.exit(code); }); // otherwise the other listener decides
+  }
+}
+
 function runShell(command, cwd, signal) {
   return new Promise((resolve) => {
     const [cmd, args] = isWin
       ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${command}`]]
       : ['bash', ['-lc', command]];
-    const child = spawn(cmd, args, { cwd, windowsHide: true, env: commandEnv() });
+    const child = spawn(cmd, args, { cwd, windowsHide: true, env: commandEnv(), detached: !isWin });
+    if (!isWin && child.pid) trackGroup(child.pid);
     let output = '';
     const add = (d) => { if (output.length < MAX_OUTPUT * 2) output += d.toString(); };
     child.stdout.on('data', add);
@@ -1094,15 +1110,16 @@ function runShell(command, cwd, signal) {
       settled = true;
       clearTimeout(timer);
       clearTimeout(grace);
+      groups.delete(child.pid);
       signal?.removeEventListener('abort', onAbort);
       resolve(r);
     };
     // Stop the command and everything it started. A process that escaped the tree (a server started
     // in the background, say) can keep the output pipe open so "close" never comes: don't wait on it.
     const kill = () => {
-      try { isWin ? spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {}) : child.kill('SIGTERM'); } catch { /* ignore */ }
+      try { isWin ? spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {}) : killGroup(child.pid, 'SIGTERM'); } catch { /* ignore */ }
       grace = setTimeout(() => {
-        if (!isWin) try { child.kill('SIGKILL'); } catch { /* ignore */ }
+        if (!isWin) killGroup(child.pid, 'SIGKILL');
         child.stdout?.destroy();
         child.stderr?.destroy();
         finish({ code: 1, output });

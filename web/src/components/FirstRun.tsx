@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, Eye, EyeOff, ExternalLink, Loader2, Lock } from 'lucide-react';
 import { api, ApiError, type ProviderInfo } from '../api';
-import { desktop } from '../platform';
+import { desktop, words } from '../platform';
 import { LogoMark } from './Logo';
 
 const HINTS: Record<string, { prefix?: string; steps: string[] }> = {
@@ -94,7 +94,7 @@ export function FirstRun({ preferred, onConnected, onBack }: { preferred: string
           )}
         </div>
         <p className="mt-7 flex items-center justify-center gap-2 border-t border-border pt-6 text-[13px] text-muted">
-          <Lock size={13} />{desktop ? 'Encrypted with your Windows account, and kept only on this computer.' : <>Saved only on this computer, in <span className="font-mono">~/.hierieschat/config.json</span>.</>}
+          <Lock size={13} />{desktop ? `${words.lock.replace(/^e/, 'E')}, and kept only on this computer.` : <>Saved only on this computer, in <span className="font-mono">~/.hierieschat/config.json</span>.</>}
         </p>
       </section>
     </div>

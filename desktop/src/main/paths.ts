@@ -13,7 +13,7 @@ export const paths = {
   /** src/, skills/, commands/, agents/ and node_modules/ of the agent. */
   engineDir: packaged ? path.join(process.resourcesPath, 'engine') : repo,
   trayIcons: path.join(dist, 'icons', 'tray'),
-  /** The Fire language's tool (scripts/fetch-fire.mjs); there is none for ARM64. */
+  /** The Fire language's tool (scripts/fetch-fire.mjs); it exists for Windows x64 only. */
   fire: packaged ? path.join(process.resourcesPath, 'fire', 'fire.exe') : path.join(app.getAppPath(), 'vendor', 'fire', 'fire.exe'),
   /** The built front end. */
   webDir: packaged ? path.join(process.resourcesPath, 'engine', 'web', 'dist') : path.join(repo, 'web', 'dist'),

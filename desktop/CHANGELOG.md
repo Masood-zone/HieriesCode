@@ -1,7 +1,18 @@
-# HieriesCode for Windows: changes
+# HieriesCode desktop app: changes
 
 Newest first. The release workflow copies a version's section into its GitHub release, and the website's
 changelog page reads it from there. Keep to `### Added` / `### Updated` and one line per `- ` item.
+
+## 1.1.0
+
+HieriesCode now runs on Mac and Linux as well as Windows.
+
+### Added
+
+- A Mac version, for Apple Silicon and Intel. It stays in the menu bar while replies run.
+- A Linux version for Debian and Ubuntu, as a .deb package.
+- API keys you add are encrypted with the Keychain on a Mac and the system keyring on Linux.
+- On Mac and Linux, the agent finds the tools your terminal finds, such as git and Node.js.
 
 ## 1.0.0
 

@@ -1,4 +1,4 @@
-# HieriesCode for Windows. The Store package identity comes from Partner Center > Product identity;
+# The HieriesCode packages. The website finds the downloads by these file names (lib/releases.ts there). The Store package identity comes from Partner Center > Product identity;
 # it is public information. The Store signs the package, so no certificate is configured here.
 appId: com.hieriestech.hieriescode
 productName: HieriesCode
@@ -11,14 +11,14 @@ files:
   - package.json
 # The engine stays outside the asar: outside programs run the scripts in skills/, and sharp is native.
 extraResources:
-  - from: build/engine/${arch}
+  - from: build/engine/${os}/${arch}
     to: engine
     filter: ["**/*"]
   # On its own: electron-builder leaves a top-level node_modules out of the entry above.
-  - from: build/engine/${arch}/node_modules
+  - from: build/engine/${os}/${arch}/node_modules
     to: engine/node_modules
     filter: ["**/*"]
-  - from: build/fire/${arch}
+  - from: build/fire/${os}/${arch}
     to: fire
     filter: ["**/*"]
 afterPack: scripts/check-package.cjs
@@ -43,3 +43,24 @@ nsis:
   allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false
   artifactName: HieriesCode-Setup-${version}-${arch}.${ext}
+
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  # "-" signs without a certificate: Apple Silicon runs nothing unsigned, but macOS still blocks the first start.
+  # With an Apple Developer ID: remove identity and hardenedRuntime, add the JIT entitlements Electron
+  # needs, set notarize: true, and give the release workflow CSC_LINK, CSC_KEY_PASSWORD and the APPLE_ variables.
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
+dmg:
+  artifactName: HieriesCode-${version}-${arch}.${ext}
+
+linux:
+  executableName: hieriescode
+  category: Development
+  icon: build/icon.png
+  synopsis: The HieriesChat coding agent in its own window
+  maintainer: Gree Software Company <Masood-zone@users.noreply.github.com>
+deb:
+  artifactName: HieriesCode-${version}-${arch}.${ext}

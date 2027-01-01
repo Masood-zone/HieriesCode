@@ -1,4 +1,4 @@
-// Windows notifications for finished replies and waiting questions, sent from the main process so
+// System notifications for finished replies and waiting questions, sent from the main process so
 // they still come while the window is closed to the tray. Clicking one opens its session.
 import { Notification } from 'electron';
 import type { Activity } from '../shared/types.js';
