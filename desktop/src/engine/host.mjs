@@ -1,11 +1,13 @@
 // The engine process. Electron's main process starts this file in a utilityProcess; it hosts the
 // same server `h-chat web` uses (src/server.js), so a long turn or a crash never freezes the window.
 //
-//   main → host   { type: 'start', engineDir, webDir, port, token, cwd, keys, mcp, note }
+//   main → host   { type: 'start', engineDir, webDir, port, token, cwd, keys, online, mcp, note }
 //                 { type: 'stop' } | { type: 'stop-turn', id } | { type: 'keys-saved', error? }
 //   host → main   { type: 'ready', port } | { type: 'failed', message } | { type: 'log', text }
 //                 { type: 'activity', sessions } | { type: 'recent', sessions }   (for the tray)
 //                 { type: 'save-keys', keys }   (the main process encrypts them)
+//                 { type: 'save-online', online }   (may messages go to online providers?)
+//                 { type: 'erased' }   (the user deleted their data)
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -54,7 +56,7 @@ function vault(keys, file, hide) {
   };
 }
 
-async function start({ engineDir, webDir, port, token, cwd, keys = {}, mcp, note }) {
+async function start({ engineDir, webDir, port, token, cwd, keys = {}, online = false, mcp, note }) {
   const load = (file) => import(pathToFileURL(path.join(engineDir, 'src', file)).href);
   const { fileKeyStore, hideFromCommands } = await load('auth.js');
   const keyStore = vault(keys, fileKeyStore, hideFromCommands);
@@ -72,7 +74,9 @@ async function start({ engineDir, webDir, port, token, cwd, keys = {}, mcp, note
     if (now !== running) sendRecent(); // a reply started or ended: the order changed
     running = now;
   };
-  const opts = { cwd, token, distDir: webDir, listOwnFolder: false, updates: false, keyStore, appendSystemPrompt: note, onActivity, log: (text) => post({ type: 'log', text: String(text) }) };
+  const consent = { get: () => online, set: (yes) => { online = yes; post({ type: 'save-online', online }); } };
+  const eraseData = () => { post({ type: 'erased' }); sendRecent(); };
+  const opts = { consent, eraseData, cwd, token, distDir: webDir, listOwnFolder: false, updates: false, keyStore, appendSystemPrompt: note, onActivity, log: (text) => post({ type: 'log', text: String(text) }) };
   try { server = await startServer({ ...opts, port }); } catch (e) {
     if (e?.code !== 'EADDRINUSE' && e?.code !== 'EACCES') throw e;
     server = await startServer({ ...opts, port: 0 }); // the usual port is taken: use any free one

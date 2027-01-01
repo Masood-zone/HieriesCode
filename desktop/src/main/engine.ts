@@ -23,7 +23,9 @@ type HostMessage =
   | { type: 'log'; text: string }
   | { type: 'activity'; sessions: Activity[] }
   | { type: 'recent'; sessions: RecentSession[] }
-  | { type: 'save-keys'; keys: Keys };
+  | { type: 'save-keys'; keys: Keys }
+  | { type: 'save-online'; online: boolean }
+  | { type: 'erased' };
 
 const MAX_CRASHES = 5;
 const CRASH_WINDOW_MS = 60_000;
@@ -70,6 +72,8 @@ export class Engine extends EventEmitter<EngineEvents> {
           try { saveKeys(m.keys); } catch (e) { error = e instanceof Error ? e.message : String(e); }
           child.postMessage({ type: 'keys-saved', error });
         }
+        if (m.type === 'save-online') saveState({ online: m.online });
+        if (m.type === 'erased') saveState({ lastFolder: undefined });
         if (m.type === 'failed') { clearTimeout(timer); reject(new Error(m.message)); }
         if (m.type === 'ready') {
           ready = true;
@@ -88,7 +92,7 @@ export class Engine extends EventEmitter<EngineEvents> {
       child.postMessage({
         type: 'start', engineDir: paths.engineDir, webDir: paths.webDir,
         port: this.port || readState().port || 0, token: this.token, cwd: this.cwd,
-        keys: loadKeys(), note: [process.windowsStore && STORE_NOTE, hasFire() && FIRE_NOTE].filter(Boolean).join('\n\n'),
+        keys: loadKeys(), online: readState().online === true, note: [process.windowsStore && STORE_NOTE, hasFire() && FIRE_NOTE].filter(Boolean).join('\n\n'),
         mcp: { optIn: OPT_IN_SERVERS, servers: hasFire() ? { fire: { command: paths.fire, args: ['mcp'] } } : {} },
       });
     });

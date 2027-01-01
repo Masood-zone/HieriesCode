@@ -30,6 +30,10 @@ import { HOME, USER_SETTINGS, projectDir } from './config.js';
 import { HOOK_EVENTS } from './hooks.js';
 import { listSessions, loadSession, findSession, listProjects, saveSession, renameSession, deleteSession } from './sessions.js';
 import { getProviders, pinnedContextWindow } from './providers.js';
+import { needsConsent, setOnlineGate } from './online.js';
+import { findLocal } from './localmodels.js';
+import { startSignIn } from './openrouter.js';
+import { eraseRecorded } from './erase.js';
 import { verifyKey, modelsFor, effortFields, requestsLastMinute, isAbort } from './api.js';
 import { supportsVision, IMAGES_DIR, imageMime, MAX_ATTACHMENT_BYTES } from './attachments.js';
 import { visionTarget } from './vision.js';
@@ -94,6 +98,8 @@ function sameToken(given, token) {
  * updates (true): offer and run self-updates; false when the host updates the app itself,
  * keyStore: { load(), save(env, key), remove(env) } (may be async) where API keys are kept,
  * appendSystemPrompt: what the host wants every session to know,
+ * consent: { get(), set(yes) } (set may be async): ask before messages go to an online provider,
+ * eraseData(left): called after DELETE /api/data removed conversations, attachments and saved keys; without it that route is off,
  * listOwnFolder (true): show cwd among the projects even without saved sessions }.
  * Resolves to { port, token, url, close(), stopTurn(id) }; url opens the app with the token.
  */
@@ -108,6 +114,9 @@ export async function startServer(opts = {}) {
   const REPLAY = Number(opts.replay) > 0 ? Number(opts.replay) : REPLAY_DEFAULT; // tests shrink it to exercise the resync path
   const extraOrigins = new Set(opts.origins ?? []);
   const keyStore = opts.keyStore ?? fileKeyStore;
+  // opts.consent { get(), set(yes) }: the host asks before anything goes to an online provider (online.js).
+  if (opts.consent) setOnlineGate(() => !!opts.consent.get());
+  let signIn = null; // the OpenRouter sign-in under way, or how the last one ended
 
   /** id → { session, seq, events[], clients:Set, pending:Map, controller, running, queue } */
   const open = new Map();
@@ -190,6 +199,7 @@ export async function startServer(opts = {}) {
       effort: s.effort ?? null, thinking: !!s.thinking, autoThinking: s.autoThinking !== false,
       effortLevels: effortLevelsFor(s.provider, s.model),
       provider: p ? { id: p.id, name: p.name, available: !!p.available } : null,
+      needsConsent: !!p?.available && needsConsent(p, s.model),
       pending: [...entry.pending.values()].map((x) => x.request),
       todos: s.todos ?? [],
       agents: listAgents(s),
@@ -345,11 +355,16 @@ export async function startServer(opts = {}) {
     return send(res, 201, { id, name, size: rec.size, mime: rec.mime, kind: rec.kind, info: rec.info, note: rec.note, pages: rec.pages ?? null });
   }
 
+  const mustHaveConsent = (s) => {
+    if (needsConsent(s.provider, s.model)) throw new HttpError(403, `Agree to send your messages to ${s.provider.name} first, or choose a model on this computer.`);
+  };
+
   function startTurn(entry, text, body = {}) {
     const { session } = entry;
     if (!session.provider?.available) {
       throw new HttpError(400, `${session.provider?.name ?? 'The provider'} has no API key. Add one in Settings${opts.keyStore ? '' : ', or run "h-chat login"'}.`);
     }
+    mustHaveConsent(session);
     const raw = String(text ?? '');
     const att = attachments(session, body);
     const expanded = expandSlash(session, raw);
@@ -411,6 +426,7 @@ export async function startServer(opts = {}) {
   async function compactNow(entry, instructions) {
     if (entry.running || entry.busy) throw new HttpError(409, 'Wait for the reply to finish first.');
     if (entry.session.messages.length < 3) throw new HttpError(400, 'Nothing to compact yet.');
+    mustHaveConsent(entry.session);
     entry.busy = 'compacting';
     emitTo(entry, { type: 'busy', what: 'compacting' });
     try {
@@ -662,6 +678,7 @@ export async function startServer(opts = {}) {
         const q = String(body?.question ?? '').trim();
         if (!q) throw new HttpError(400, 'Ask a question.');
         if (!entry.session.provider?.available) throw new HttpError(400, `${entry.session.provider?.name ?? 'The provider'} has no API key.`);
+        mustHaveConsent(entry.session);
         return send(res, 202, { id: aside(entry, q.slice(0, 4000)) });
       }
       if (action === 'compact' && m === 'POST') {
@@ -681,6 +698,8 @@ export async function startServer(opts = {}) {
         emitTo(entry, { type: 'rewound', label: turn.label, turns: r.turns, files, moved: r.moved.length, skipped: r.skipped });
         return send(res, 200, { files, deleted: r.deleted.map(rel), skipped: r.skipped, turns: r.turns });
       }
+      // (Checked first: an edit rewinds files, then sends the new text.)
+      if (action === 'edit' && m === 'POST') mustHaveConsent(entry.session);
       // Edit a user message (screen 21): the conversation rewinds to just before it, the files its
       // turn and later turns changed go back, and the caller then sends the edited text as a new
       // prompt. body: { index (the message's position among the shown user messages), text (the
@@ -863,7 +882,7 @@ export async function startServer(opts = {}) {
       const groups = Object.values(providers).filter((p) => p.available).map((p) => ({
         id: p.id, name: p.name, local: !!p.local,
         models: [...new Set([...(p.models ?? []), ...(p.defaultModel ? [p.defaultModel] : [])])].map((mid) => modelRow(p, mid)),
-      })).filter((g) => g.models.length || g.local);
+      }));
       return send(res, 200, { current: s?.modelSpec ?? null, groups });
     }
 
@@ -916,6 +935,47 @@ export async function startServer(opts = {}) {
           ...[...s.skills.values()].map(row('skill')),
         ],
       });
+    }
+
+    if (parts[0] === 'consent' && parts.length === 1 && opts.consent) {
+      if (m === 'PUT') {
+        if (typeof body?.online !== 'boolean') throw new HttpError(400, 'Send { online: true } or { online: false }.');
+        await opts.consent.set(body.online);
+      }
+      if (m === 'PUT' || m === 'GET') return send(res, 200, { online: !!opts.consent.get() });
+    }
+
+    if (m === 'GET' && parts[0] === 'local-models' && parts.length === 1) return send(res, 200, { apps: await findLocal(getProviders(settings())) });
+
+    // Sign in with OpenRouter: POST starts it (the page opens the address in the browser), GET says how it went.
+    if (parts[0] === 'openrouter-sign-in' && parts.length === 1) {
+      if (m === 'POST') {
+        signIn?.cancel?.();
+        const flow = await startSignIn(getProviders(settings()).openrouter.baseUrl);
+        const mine = signIn = { state: 'waiting', cancel: flow.cancel };
+        flow.key.then((key) => putKey('openrouter', key)).then(
+          () => { if (signIn === mine) signIn = { state: 'done' }; },
+          (e) => { if (signIn === mine) signIn = { state: 'failed', error: String(e?.message ?? e) }; });
+        return send(res, 201, { url: flow.url });
+      }
+      if (m === 'GET') return send(res, 200, { state: signIn?.state ?? 'none', error: signIn?.error ?? null });
+      if (m === 'DELETE') { signIn?.cancel?.(); signIn = null; return send(res, 200, { ok: true }); }
+    }
+
+    // Delete what HieriesCode recorded, and every saved key. Only for a host that offers it.
+    if (m === 'DELETE' && parts[0] === 'data' && parts.length === 1 && opts.eraseData) {
+      if ([...open.values()].some((e) => e.running || e.busy)) throw new HttpError(409, 'A reply is still running. Stop it first.');
+      for (const e of open.values()) { e.aside?.abort(); for (const c of e.clients) c.end(); }
+      open.clear();
+      uploads.clear();
+      activity();
+      const keys = keyStore.load();
+      for (const name of Object.keys(keys)) { await keyStore.remove(name); if (process.env[name] === keys[name]) delete process.env[name]; }
+      refreshProviders();
+      await opts.consent?.set(false);
+      const left = eraseRecorded();
+      await opts.eraseData(left);
+      return send(res, 200, { ok: true, left });
     }
 
     if (parts[0] === 'providers') {
@@ -1034,6 +1094,8 @@ export async function startServer(opts = {}) {
   port = server.address().port;
 
   const close = () => new Promise((resolve) => {
+    signIn?.cancel?.();
+    if (opts.consent) setOnlineGate(null);
     stopRateWatch();
     clearTimeout(restartTimer);
     clearTimeout(activityTimer);

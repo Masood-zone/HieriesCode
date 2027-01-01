@@ -23,7 +23,7 @@ function turnTodos(turn: Turn): Todo[] | null {
 export interface Editing { index: number; text: string }
 
 export function Conversation({ items, running, empty, sessionId = null, pendingIds = [], agents = {}, agentOrder = [],
-  editing = null, editBusy = false, onEditStart, onEditCancel, onEditSend, onQuote }: {
+  editing = null, editBusy = false, onEditStart, onEditCancel, onEditSend, onQuote, onReport }: {
   items: Item[]; running: boolean; empty: React.ReactNode; sessionId?: string | null; pendingIds?: string[];
   /** Cavalry and Infantry: drawn as cards in place of the tool call that sent them. */
   agents?: Record<string, AgentNode>; agentOrder?: string[];
@@ -34,6 +34,8 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
   onEditSend?: (text: string) => void;
   /** Quote selected prose from an answer into the composer (screen 25). */
   onQuote?: (text: string) => void;
+  /** Report a reply. Offered on the last answer of each finished turn. */
+  onReport?: (text: string) => void;
 }) {
   const turns = groupTurns(items);
   // Very long chats: render only the newest turns, and reveal earlier ones on demand, so the DOM
@@ -107,6 +109,7 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
           const ui = shownUserIndex[i];
           const isEditing = editing !== null && ui === editing.index && turn.user;
           const dimmed = editTurn !== -1 && i > editTurn;
+          const lastAnswer = live ? undefined : turn.blocks.findLast((b) => b.kind === 'item' && b.item.kind === 'assistant')?.key;
           return (
             <article key={turn.key} className={dimmed ? 'pointer-events-none opacity-40 select-none' : undefined}><Rise still={!live} className="flex flex-col gap-3">
               {todos && live && <TasksCard todos={todos} live />}
@@ -124,7 +127,7 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
                 switch (it.kind) {
                   case 'thinking': return <ThinkingRow key={b.key} item={it} />;
                   case 'tool': return <ToolOrAgent key={b.key} tool={it} awaiting={it.key === waitingOn} />;
-                  case 'assistant': return <AnswerBlock key={b.key} item={it} onQuote={onQuote} />;
+                  case 'assistant': return <AnswerBlock key={b.key} item={it} onQuote={onQuote} onReport={b.key === lastAnswer ? onReport : undefined} />;
                   case 'notice': return <NoticeRow key={b.key} item={it} />;
                   case 'compacted': return <CompactedDivider key={b.key} item={it} />;
                   case 'rewound': return <RewoundRow key={b.key} item={it} />;

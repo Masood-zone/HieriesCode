@@ -11,6 +11,8 @@ import { modelLabel } from './ModelPicker';
 import { CYCLE, ModeSlider } from './ModePill';
 import { RankIcon } from './Agents';
 import { BUILD_VERSION } from '../changelog';
+import { DataSection } from './DataSection';
+import { Toggle } from './Toggle';
 import { CommandsTab, HooksTab, McpTab } from './ManageTabs';
 
 type Tab = 'general' | 'models' | 'permissions' | 'agents' | 'skills' | 'commands' | 'mcp' | 'hooks' | 'appearance';
@@ -56,7 +58,7 @@ export function SettingsPage({ sessionId, onKeysChanged, onShortcuts, onChangelo
           </nav>
           <div className="min-w-0 flex-1">
             {err && <p role="alert" className="mb-4 rounded-card bg-danger-tint px-4 py-3 text-[14px] text-danger">{err}</p>}
-            {tab === 'general' && <GeneralTab />}
+            {tab === 'general' && <GeneralTab onConsent={onKeysChanged} />}
             {tab === 'models' && <ModelsTab sessionId={sessionId} settings={settings} save={save} onKeysChanged={onKeysChanged} />}
             {tab === 'permissions' && settings && <PermissionsTab settings={settings} save={save} />}
             {tab === 'agents' && <AgentsTab sessionId={sessionId} />}
@@ -190,20 +192,8 @@ function ProviderRow({ p, onChanged }: { p: ProviderInfo; onChanged: () => void 
   );
 }
 
-function Toggle({ label, note, on, onChange }: { label: string; note: string; on: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <div className="flex items-start justify-between gap-6 px-5 py-4">
-      <div><p className="text-[15px] font-medium">{label}</p><p className="mt-0.5 text-[13px] text-muted">{note}</p></div>
-      <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
-        className={`relative mt-1 h-6 w-11 shrink-0 rounded-full transition-colors ${on ? 'bg-primary' : 'bg-border'}`}>
-        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-surface transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} />
-      </button>
-    </div>
-  );
-}
-
 /** The desktop window's own settings, kept by the app rather than in the settings file the terminal reads. */
-function GeneralTab() {
+function GeneralTab({ onConsent }: { onConsent: () => void }) {
   const [prefs, setPrefs] = useState<DesktopPrefs | null>(null);
   useEffect(() => { void desktop?.getPrefs().then(setPrefs); }, []);
   const change = (p: Partial<DesktopPrefs>) => { void desktop?.setPrefs(p).then(setPrefs); };
@@ -217,7 +207,8 @@ function GeneralTab() {
         <Toggle label="Notify me when HieriesCode finishes or needs approval" note="Only while you’re in another window. Clicking a notification opens its session."
           on={prefs.notifications} onChange={(notifications) => change({ notifications })} />
       </div>
-      {desktop?.version && <p className="mt-4 text-[13px] text-muted">HieriesCode for Windows {desktop.version}</p>}
+      <DataSection onConsent={onConsent} />
+      {desktop?.version && <p className="mt-8 text-[13px] text-muted">HieriesCode for Windows {desktop.version}</p>}
     </section>
   );
 }

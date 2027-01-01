@@ -1,6 +1,6 @@
 // Rewind to an earlier message (15): files go back to how they were before the chosen message;
 // the conversation is kept. Opened with Esc twice in an empty message box, /rewind, or Revert all.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { api, ApiError, type RewindTurn } from '../api';
 import { shortAgo } from './Sidebar';
@@ -18,7 +18,8 @@ export function RewindDialog({ sessionId, pick = 'newest', onClose }: { sessionI
   useEffect(() => {
     api.turns(sessionId).then((r) => { setTurns(r.turns); setSel(pick === 'oldest' ? Math.max(0, r.turns.length - 1) : 0); }).catch((e) => setErr(String(e?.message ?? e)));
   }, [sessionId, pick]);
-  useEffect(() => { list.current?.focus(); }, [turns]);
+  // As the list is drawn, not after: a late focus could land after the user has tabbed to Cancel.
+  useLayoutEffect(() => { list.current?.focus(); }, [turns]);
 
   const chosen = turns?.[sel];
   // Rewinding to a turn also undoes every newer one, so their outside changes count too.

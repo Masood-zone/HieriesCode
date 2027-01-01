@@ -12,11 +12,13 @@ const electronPath = createRequire(import.meta.url)('electron');
 
 /** A fake OpenAI-compatible provider. Each request takes the next scripted reply. */
 export async function startModel() {
-  const model = { script: [], hold: null, requests: [], auth: [], url: '' };
+  const model = { script: [], hold: null, requests: [], auth: [], url: '', routes: {} }; // routes: { '/path': (body) => JSON answer }
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
     req.on('end', async () => {
+      const route = model.routes[req.url];
+      if (route) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(route(body ? JSON.parse(body) : {}))); return; }
       if (req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'm' }] })); return; }
       model.requests.push(JSON.parse(body));
       model.auth.push(req.headers.authorization);
@@ -54,7 +56,7 @@ export function folders({ modelUrl, settings = {} } = {}) {
 
 /** Start the app. state: what desktop.json holds from an earlier run. */
 export async function launch(f, { state, env = {} } = {}) {
-  if (state) fs.writeFileSync(path.join(f.data, 'desktop.json'), JSON.stringify(state));
+  if (state) fs.writeFileSync(path.join(f.data, 'desktop.json'), JSON.stringify({ online: true, ...state }));
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/(_API_KEY|^ELECTRON_RUN_AS_NODE|^NODE_TEST_CONTEXT)$/.test(k)));
   const app = await _electron.launch({
     executablePath: electronPath, args: [root, `--user-data-dir=${f.data}`],

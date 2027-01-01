@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import axios from 'axios';
 import { contentWithImages, supportsVision } from './attachments.js';
 import { MAX_IMAGES_SENT } from './images.js';
+import { assertMaySend } from './online.js';
 import { acquire, usedLastMinute } from './ratelimit.js';
 
 const sleep = (ms, signal) =>
@@ -183,6 +184,7 @@ export function effortFields(provider, model, effort) {
  * Resolves to { content, toolCalls, usage, finishReason }.
  */
 export async function streamChat(opts) {
+  assertMaySend(opts.provider, opts.model);
   if (opts.provider.type === 'anthropic') {
     const { streamAnthropic } = await import('./api-anthropic.js');
     return streamAnthropic({ ...opts, idleMs: opts.idleMs ?? DEFAULT_IDLE_MS, maxTokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS });

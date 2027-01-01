@@ -23,6 +23,8 @@ export interface SessionInfo {
   mode: Mode;
   running: boolean;
   provider: { id: string; name: string; available: boolean } | null;
+  /** Desktop: the user hasn't agreed yet to send messages to this online provider. */
+  needsConsent?: boolean;
   pending: ApprovalRequest[];
   todos: Todo[];
   empty: boolean;
@@ -168,6 +170,9 @@ export type AgentEvent = { seq: number; at: number; agent?: AgentTag } & (
   | QuestionRequest
 );
 
+/** An app that runs models on this computer. tools: null when it doesn't say. */
+export interface LocalApp { id: string; name: string; running: boolean; models: { id: string; spec: string; tools: boolean | null; context: number | null }[] }
+
 export interface ProviderInfo {
   id: string; name: string; local: boolean; needsKey: boolean; site: string | null;
   hasKey: boolean; maskedKey: string | null; saved: boolean; fromEnvironment: boolean; search: boolean;
@@ -287,6 +292,15 @@ export const api = {
   /** Sends the key once. The caller must not keep it afterwards; the reply only has the masked form. */
   putKey: (providerId: string, key: string) =>
     call<{ id: string; name: string; hasKey: boolean; maskedKey: string; saved: boolean }>('PUT', `/api/providers/${enc(providerId)}/key`, { key }),
+  localModels: () => call<{ apps: LocalApp[] }>('GET', '/api/local-models'),
+  /** Starts "Sign in with OpenRouter"; open the address in the browser, then ask signInState until it ends. */
+  signIn: () => call<{ url: string }>('POST', '/api/openrouter-sign-in', {}),
+  signInState: () => call<{ state: 'none' | 'waiting' | 'done' | 'failed'; error: string | null }>('GET', '/api/openrouter-sign-in'),
+  cancelSignIn: () => call<{ ok: true }>('DELETE', '/api/openrouter-sign-in'),
+  consent: () => call<{ online: boolean }>('GET', '/api/consent'),
+  setConsent: (online: boolean) => call<{ online: boolean }>('PUT', '/api/consent', { online }),
+  /** Deletes conversations, attachments and keys. left: folders with files still in use. */
+  deleteData: () => call<{ ok: true; left: string[] }>('DELETE', '/api/data'),
   deleteKey: (providerId: string) =>
     call<{ id: string; removed: boolean; hasKey: boolean; maskedKey: string | null }>('DELETE', `/api/providers/${enc(providerId)}/key`),
 };

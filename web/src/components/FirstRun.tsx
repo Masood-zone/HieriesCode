@@ -2,7 +2,7 @@
 // saves it in ~/.hierieschat/config.json, as "h-chat login" does. The key leaves this component's
 // state as soon as it has been sent; the page only ever sees the masked form.
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Eye, EyeOff, ExternalLink, Loader2, Lock } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Eye, EyeOff, ExternalLink, Loader2, Lock } from 'lucide-react';
 import { api, ApiError, type ProviderInfo } from '../api';
 import { desktop } from '../platform';
 import { LogoMark } from './Logo';
@@ -15,7 +15,7 @@ const HINTS: Record<string, { prefix?: string; steps: string[] }> = {
   groq: { prefix: 'gsk_', steps: ['Create an API key'] },
 };
 
-export function FirstRun({ preferred, onConnected }: { preferred: string | null; onConnected: () => void }) {
+export function FirstRun({ preferred, onConnected, onBack }: { preferred: string | null; onConnected: () => void; /** The desktop app gets here from "Choose a model", where a key is one of three ways. */ onBack?: () => void }) {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [id, setId] = useState(preferred ?? 'nvidia');
   const [key, setKey] = useState('');
@@ -53,9 +53,9 @@ export function FirstRun({ preferred, onConnected }: { preferred: string | null;
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-8">
       <section aria-labelledby="first-run-title" className="w-full max-w-[560px] rounded-[20px] border border-border bg-surface px-10 py-10 shadow-composer">
-        <LogoMark size={56} />
-        <h1 id="first-run-title" className="mt-6 font-display text-[28px] font-semibold tracking-tight">Welcome to HieriesCode</h1>
-        <p className="mt-2 text-[15px] text-muted">HieriesCode needs a model provider to work.{id === 'nvidia' ? ' NVIDIA NIM is free to start.' : ''}</p>
+        {onBack ? <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-[14px] text-muted hover:text-text"><ArrowLeft size={15} />Other ways to start</button> : <LogoMark size={56} />}
+        <h1 id="first-run-title" className="mt-6 font-display text-[28px] font-semibold tracking-tight">{onBack ? 'Use an API key' : 'Welcome to HieriesCode'}</h1>
+        <p className="mt-2 text-[15px] text-muted">{onBack ? 'The key goes only to the provider it belongs to.' : 'HieriesCode needs a model provider to work.'}{id === 'nvidia' ? ' NVIDIA NIM is free to start.' : ''}</p>
         <ol className="mt-7 list-decimal space-y-2.5 pl-5 text-[15px]">
           <li>Sign in at {site ? <a href={site} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-gold-text underline-offset-2 hover:underline">{new URL(site).host}<ExternalLink size={13} /></a> : name}</li>
           {hint.steps.map((s) => <li key={s}>{s}</li>)}

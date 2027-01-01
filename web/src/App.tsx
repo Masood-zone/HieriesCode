@@ -25,7 +25,10 @@ import { ChangelogDialog } from './components/Changelog';
 import { hasUnseenRelease, markReleaseSeen } from './changelog';
 import { useAttention } from './attention';
 import { ModelPicker, modelLabel } from './components/ModelPicker';
+import { ChooseModel } from './components/ChooseModel';
+import { ConsentCard } from './components/Consent';
 import { FirstRun } from './components/FirstRun';
+import { ReportDialog } from './components/Report';
 import { SidePanel, type PanelTab } from './components/SidePanel';
 import { forcesSummary } from './components/Agents';
 import { allItems } from './transcript';
@@ -33,12 +36,13 @@ import { RewindDialog } from './components/Rewind';
 import { MotionRoot, Presence, Rise } from './components/Motion';
 import { SideQuestion } from './components/SideQuestion';
 import { SettingsPage } from './components/Settings';
-import { DisconnectedBanner, EmptyProject, NoKeyBanner, RetryBanner, UpdateToast } from './components/States';
+import { DisconnectedBanner, EmptyProject, NoKeyBanner, NoModelBanner, RetryBanner, UpdateToast } from './components/States';
 
 interface Target extends SessionTarget { key: number }
 
 const NARROW = '(max-width: 1179px)';
 const SIDEBAR_KEY = 'hieries.sidebar.hidden';
+const LATER_KEY = 'hieries.modelLater';
 
 /** True while the window is narrower than 1180 px (screen 11's layout). */
 export function useNarrow(): boolean {
@@ -76,6 +80,11 @@ function SessionView({ target, go, onFolder }: { target: Target; go: (t: Session
   const { info, state } = s;
   const narrow = useNarrow();
   const [picker, setPicker] = useState(false);
+  const [pickFrom, setPickFrom] = useState<{ id: string; name: string } | null>(null);
+  // "Not now" on "Choose a model" lasts until the app is closed.
+  const [later, setLater] = useState(() => sessionStorage.getItem(LATER_KEY) === '1');
+  const putOff = (v: boolean) => { setLater(v); sessionStorage.setItem(LATER_KEY, v ? '1' : '0'); };
+  const [report, setReport] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [view, setView] = useState<'session' | 'settings'>('session');
   const [panel, setPanel] = useState<PanelTab | null>(null);
@@ -168,7 +177,9 @@ function SessionView({ target, go, onFolder }: { target: Target; go: (t: Session
   const question = state.pending.find((r) => r.type === 'question_request');
   // No key for this session's provider: first run if no provider has one, else a banner (20e).
   const someKey = providers?.some((p) => !p.search && !p.local && p.hasKey) ?? false;
-  const firstRun = needsKey && providers !== null && !someKey;
+  const noModel = needsKey && providers !== null && !someKey;
+  const firstRun = noModel && !(desktop && later);
+  const needsConsent = !!info?.needsConsent;
   const home = !!info && !state.items.length && !state.running && !s.sending;
   const modelName = modelSpec ? modelLabel(modelSpec.slice(modelSpec.indexOf(':') + 1)) : null;
   const showSettings = () => { setView('settings'); setRailOpen(false); };
@@ -190,7 +201,9 @@ function SessionView({ target, go, onFolder }: { target: Target; go: (t: Session
   const banners = (
     <>
       {(s.status === 'reconnecting' || s.status === 'closed') && <DisconnectedBanner closed={s.status === 'closed'} onRetry={s.reconnect} />}
-      {needsKey && !firstRun && info?.provider && (
+      {noModel && !firstRun && <NoModelBanner onChoose={() => putOff(false)} />}
+      {needsConsent && info?.provider && <ConsentCard provider={info.provider.name} onAgreed={() => void s.refresh()} onModel={() => setPicker(true)} />}
+      {needsKey && !noModel && info?.provider && (
         <NoKeyBanner provider={info.provider.name} model={modelName ?? ''} onSettings={showSettings} onModel={() => setPicker(true)} />
       )}
     </>
@@ -201,13 +214,13 @@ function SessionView({ target, go, onFolder }: { target: Target; go: (t: Session
 
   const composerEl = info && (
     <div className="relative">
-      {picker && <ModelPicker below={home} info={{ ...info, model: modelSpec ?? info.model }} onClose={() => setPicker(false)} onChanged={(next) => s.setInfo(next)} />}
+      {picker && <ModelPicker below={home} browseFirst={pickFrom} info={{ ...info, model: modelSpec ?? info.model }} onClose={() => { setPicker(false); setPickFrom(null); }} onChanged={(next) => s.setInfo(next)} />}
       {state.aside && <SideQuestion aside={state.aside} onClose={() => { if (!state.aside?.done) void api.btwStop(info.id); s.dismissAside(); }} />}
       <Composer
         ref={composer} sessionId={info.id} big={home}
         running={state.running && !plan} busy={s.sending || !!state.busy} queue={s.queue}
         mode={mode} model={modelName} history={history}
-        disabled={editing ? 'Finish editing the message first — Esc in the edit box cancels' : needsKey ? 'Add a key for this model in Settings, or choose another model' : state.busy === 'compacting' ? 'Summarising older messages…' : null}
+        disabled={editing ? 'Finish editing the message first — Esc in the edit box cancels' : noModel ? 'Choose a model to start' : needsKey ? 'Add a key for this model in Settings, or choose another model' : needsConsent ? 'Answer the question above to start' : state.busy === 'compacting' ? 'Summarising older messages…' : null}
         placeholder={plan ? 'Ask to refine the plan, or type a follow-up…' : question ? 'Answer the questions above, or type a message to send after…' : state.stopped ? 'What should HieriesCode do instead?' : undefined}
         onModeChange={s.setMode} onOpenModel={() => setPicker(true)} onNewSession={newSession}
         onBtw={(q) => { api.btw(info.id, q).catch((e: unknown) => s.setSendError(e instanceof Error ? e.message : String(e))); }}
@@ -244,6 +257,9 @@ function SessionView({ target, go, onFolder }: { target: Target; go: (t: Session
             </div>
             <SettingsPage sessionId={info?.id ?? null} onKeysChanged={() => { void s.refresh(); setProviders(null); }} onShortcuts={() => setShortcuts(true)} onChangelog={() => setChangelog(true)} />
           </>
+        ) : firstRun && desktop && info ? (
+          <ChooseModel session={info} onChosen={(next) => s.setInfo(next)} onKey={() => void s.refresh()} onLater={() => putOff(true)}
+            onOpenRouter={() => { setProviders(null); api.providers().then((r) => setProviders(r.providers)).catch(() => {}); setPickFrom({ id: 'openrouter', name: 'OpenRouter' }); setPicker(true); }} />
         ) : firstRun ? (
           <FirstRun preferred={info?.provider?.id ?? null} onConnected={() => void s.refresh()} />
         ) : home ? (
@@ -269,7 +285,8 @@ function SessionView({ target, go, onFolder }: { target: Target; go: (t: Session
               <Conversation items={state.items} running={state.running} sessionId={info?.id ?? null} pendingIds={state.pending.map((r) => r.id)} empty={null}
                 agents={state.agents} agentOrder={state.agentOrder}
                 editing={editing} editBusy={editBusy}
-                onEditStart={(index, text) => setEditing({ index, text })}
+                onEditStart={needsKey || needsConsent ? undefined : (index, text) => setEditing({ index, text })}
+                onReport={desktop ? setReport : undefined}
                 onEditCancel={() => setEditing(null)}
                 onQuote={(t) => composer.current?.quote(t)}
                 onEditSend={(text) => {
@@ -315,6 +332,7 @@ function SessionView({ target, go, onFolder }: { target: Target; go: (t: Session
       </main>
       <Presence>
         {rewind && info && <RewindDialog key="rewind" sessionId={info.id} pick={rewind} onClose={() => setRewind(null)} />}
+        {report !== null && <ReportDialog key="report" reply={report} model={modelSpec} version={desktop?.version ?? null} onClose={() => setReport(null)} />}
         {shortcuts && <ShortcutsDialog key="shortcuts" onClose={() => setShortcuts(false)} />}
         {changelog && <ChangelogDialog key="changelog" onClose={() => { markReleaseSeen(); setChangelog(false); }} />}
       </Presence>

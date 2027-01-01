@@ -15,6 +15,8 @@ export interface DesktopState {
   /** The page's theme choice, and whether that is dark now: the window is painted before the page loads. */
   theme?: 'system' | 'light' | 'dark';
   dark?: boolean;
+  /** The user agreed to send messages to online providers. */
+  online?: boolean;
   /** The "still running in the tray" message was shown. */
   trayExplained?: boolean;
 }

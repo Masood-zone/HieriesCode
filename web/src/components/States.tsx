@@ -36,6 +36,16 @@ export function DisconnectedBanner({ closed, onRetry }: { closed: boolean; onRet
   );
 }
 
+/** Desktop, after "Not now": nothing answers yet. */
+export function NoModelBanner({ onChoose }: { onChoose: () => void }) {
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-3 rounded-card border border-gold/50 bg-gold-tint px-4 py-3 text-[14px] text-gold-text">
+      <span className="min-w-0 flex-1">Choose a model to start: one on this computer, or an online provider.</span>
+      <button type="button" onClick={onChoose} className="rounded-control bg-primary px-3 py-1.5 font-medium text-on-primary">Choose a model</button>
+    </div>
+  );
+}
+
 /** "No key for Groq. Add one in Settings to use llama-4-70b." (20e) */
 export function NoKeyBanner({ provider, model, onSettings, onModel }: { provider: string; model: string; onSettings: () => void; onModel: () => void }) {
   return (

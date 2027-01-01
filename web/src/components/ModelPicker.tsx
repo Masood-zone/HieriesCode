@@ -13,7 +13,7 @@ export function modelLabel(id: string): string {
 }
 const fmtCtx = (n: number | null) => (n ? (n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1000)}K`) : null);
 
-export function ModelPicker({ info, onClose, onChanged, below = false }: { info: SessionInfo; onClose: () => void; onChanged: (s: SessionInfo) => void; below?: boolean }) {
+export function ModelPicker({ info, onClose, onChanged, below = false, browseFirst = null }: { /** Open on one provider's full list. */ browseFirst?: { id: string; name: string } | null; info: SessionInfo; onClose: () => void; onChanged: (s: SessionInfo) => void; below?: boolean }) {
   const [groups, setGroups] = useState<ModelGroup[] | null>(null);
   const [browse, setBrowse] = useState<{ id: string; name: string; models: ModelInfo[] | null; error?: string } | null>(null);
   const [choosingProvider, setChoosingProvider] = useState(false);
@@ -48,12 +48,14 @@ export function ModelPicker({ info, onClose, onChanged, below = false }: { info:
   const setting = async (s: { effort?: string | null; thinking?: boolean }) => {
     try { onChanged(await api.setSettings(info.id, s)); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   };
-  const openBrowse = async (g: ModelGroup) => {
+  const openBrowse = async (g: { id: string; name: string }) => {
     setChoosingProvider(false); setQ('');
     setBrowse({ id: g.id, name: g.name, models: null });
     try { const r = await api.providerModels(g.id); setBrowse({ id: g.id, name: g.name, models: r.models }); }
     catch (e) { setBrowse({ id: g.id, name: g.name, models: [], error: e instanceof Error ? e.message : String(e) }); }
   };
+
+  useEffect(() => { if (browseFirst) void openBrowse(browseFirst); }, [browseFirst?.id]);
 
   let index = -1;
   return (
