@@ -1,0 +1,28 @@
+# HieriesCode for Windows. The Store package identity comes from Partner Center > Product identity;
+# it is public information. The Store signs the package, so no certificate is configured here.
+appId: com.hieriestech.hieriescode
+productName: HieriesCode
+copyright: Copyright © Gree Software Company
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+# The engine stays outside the asar: outside programs run the scripts in skills/, and sharp is native.
+extraResources:
+  - from: build/engine/${arch}
+    to: engine
+    filter: ["**/*"]
+win:
+  executableName: HieriesCode
+appx:
+  applicationId: HieriesCode
+  identityName: GreeSoftwareCompany.HieriesCodeAI
+  publisher: CN=6CFD1D22-6757-42D3-ADFF-3AB706853605
+  publisherDisplayName: Gree Software Company
+  displayName: HieriesCode AI
+  backgroundColor: "#14213D"
+  languages: [en-US]
+  minVersion: 10.0.17763.0
+  maxVersionTested: 10.0.26100.0

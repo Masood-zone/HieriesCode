@@ -1,0 +1,6 @@
+node_modules/
+# tsc output, staged engine, downloaded fire.exe, packages
+dist/
+build/engine/
+vendor/
+release/

@@ -1,0 +1,90 @@
+// Starts the agent's server in a utilityProcess and keeps it running. After a crash it comes back on
+// the same port with the same token, so the open page reconnects by itself.
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { utilityProcess, type UtilityProcess } from 'electron';
+import { paths } from './paths.js';
+import { readState, saveState } from './store.js';
+
+type HostMessage =
+  | { type: 'ready'; port: number }
+  | { type: 'failed'; message: string }
+  | { type: 'log'; text: string };
+
+const MAX_CRASHES = 5;
+const CRASH_WINDOW_MS = 60_000;
+const START_TIMEOUT_MS = 30_000;
+const STOP_TIMEOUT_MS = 3_000;
+
+/** Events: 'down' (crashed, restarting), 'up' (serving again), 'dead' (message: gave up). */
+export class Engine extends EventEmitter {
+  readonly token = crypto.randomBytes(32).toString('base64url');
+  port = 0;
+  private child: UtilityProcess | null = null;
+  private stopping = false;
+  private crashes: number[] = [];
+
+  constructor(private readonly cwd: string) { super(); }
+
+  get origin(): string { return `http://127.0.0.1:${this.port}`; }
+
+  /** Resolves when the server answers; rejects when it can't start. */
+  start(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const child = utilityProcess.fork(paths.engineHost, [], { serviceName: 'HieriesCode engine', stdio: 'pipe', cwd: this.cwd });
+      this.child = child;
+      let ready = false;
+      const timer = setTimeout(() => { reject(new Error('The engine did not start in time.')); child.kill(); }, START_TIMEOUT_MS);
+      child.stdout?.on('data', (d: Buffer) => process.stdout.write(d));
+      child.stderr?.on('data', (d: Buffer) => process.stderr.write(d));
+      child.on('message', (m: HostMessage) => {
+        if (m.type === 'log') console.log(`engine: ${m.text}`);
+        if (m.type === 'failed') { clearTimeout(timer); reject(new Error(m.message)); }
+        if (m.type === 'ready') {
+          ready = true;
+          clearTimeout(timer);
+          this.port = m.port;
+          if (readState().port !== m.port) saveState({ port: m.port });
+          resolve();
+        }
+      });
+      child.on('exit', (code) => {
+        clearTimeout(timer);
+        if (this.child === child) this.child = null;
+        if (!ready) { reject(new Error(`The engine stopped while starting (code ${code}).`)); return; }
+        if (!this.stopping) void this.recover();
+      });
+      child.postMessage({
+        type: 'start', engineDir: paths.engineDir, webDir: paths.webDir,
+        port: this.port || readState().port || 0, token: this.token, cwd: this.cwd,
+      });
+    });
+  }
+
+  private async recover(): Promise<void> {
+    this.emit('down');
+    const before = this.port;
+    for (;;) {
+      const now = Date.now();
+      this.crashes = [...this.crashes.filter((t) => now - t < CRASH_WINDOW_MS), now];
+      if (this.crashes.length > MAX_CRASHES) { this.emit('dead', 'The engine keeps stopping.'); return; }
+      await new Promise((r) => setTimeout(r, 300 * 2 ** (this.crashes.length - 1)));
+      if (this.stopping) return;
+      try { await this.start(); } catch (e) { console.error('engine restart failed:', e); continue; }
+      this.emit('up', { moved: this.port !== before });
+      return;
+    }
+  }
+
+  /** Ask it to close (which stops running replies and their commands), then make sure it is gone. */
+  stop(): Promise<void> {
+    this.stopping = true;
+    const child = this.child;
+    if (!child) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => child.kill(), STOP_TIMEOUT_MS);
+      child.once('exit', () => { clearTimeout(timer); resolve(); });
+      child.postMessage({ type: 'stop' });
+    });
+  }
+}
