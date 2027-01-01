@@ -72,9 +72,9 @@ export async function testKeys(a, b, { model, send = tinyRequest, onProgress = (
   const worker = async () => {
     while (queue.length) {
       queue.pop();
-      await acquire(a, a.apiKey, { priority: 0 });
+      const arrived = await acquire(a, a.apiKey, { priority: 0 });
       requests++;
-      statuses.push(await send(a, a.apiKey, model));
+      try { statuses.push(await send(a, a.apiKey, model)); } finally { arrived(); }
       onProgress(++done, rpm);
     }
   };

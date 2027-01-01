@@ -10,6 +10,10 @@
 // - The count is kept in a ledger file per key under ~/.hierieschat/rate/, behind a lock file, so
 //   several h-chat processes (terminal and web app) share one limit. If the file can't be used the
 //   count falls back to memory. HIERIES_RATE_LEDGER=0 turns the file off.
+// - A provider counts a request when it arrives, which can be well after its slot was granted (a
+//   cold connection, a busy process). So a slot's window starts when the caller reports the request
+//   as arrived, not at the grant; otherwise a slow burst followed by a fast one a window later
+//   would reach the provider as two bursts in one window.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -20,8 +24,16 @@ let WINDOW_MS = 60_000;
 export const DEFAULT_RESERVE = 4;
 /** How long a lock file may live before another process treats it as abandoned. */
 const STALE_LOCK_MS = 5_000;
+/** Tries in a row at a lock that is refused rather than held, before giving up on the ledger. */
+const MAX_REFUSED = 20;
 /** Recheck at least this often while waiting: another process may have freed or used slots. */
 const POLL_MS = 2_000;
+/**
+ * The most a request's arrival may move its slot past the grant. Also how much longer the slot of a
+ * request that was never reported is held. Some providers only answer once the model starts
+ * replying, so without a cap slow models would waste much of the limit.
+ */
+const MAX_ARRIVAL_MS = 2_000;
 
 export const PRIORITY = { main: 0, cavalry: 1, infantry: 2 };
 const WHO = ['main', 'cavalry', 'infantry'];
@@ -49,6 +61,9 @@ function bucketFor(provider, key) {
   return b;
 }
 
+/** The time a slot's window counts from. Until the request is reported, assume the latest arrival. */
+const countedAt = (s) => s.t + (s.pending ? MAX_ARRIVAL_MS : 0);
+
 const ledgerOn = () => process.env.HIERIES_RATE_LEDGER !== '0';
 const ledgerDir = () => path.join(HOME, 'rate');
 
@@ -60,7 +75,7 @@ const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuf
  * this process can run between reading the count and recording a request.
  */
 function withLedger(b, fn) {
-  const prune = (list) => { const cut = Date.now() - WINDOW_MS; return list.filter((s) => s.t > cut); };
+  const prune = (list) => { const cut = Date.now() - WINDOW_MS; return list.filter((s) => countedAt(s) > cut); };
   if (!ledgerOn()) {
     b.stamps = prune(fn(prune(b.stamps)));
     return b.stamps;
@@ -71,11 +86,21 @@ function withLedger(b, fn) {
   let fd = null;
   try {
     fs.mkdirSync(dir, { recursive: true });
+    let refused = 0;
     for (let i = 0; i < 200 && fd === null; i++) {
       try {
         fd = fs.openSync(lock, 'wx');
       } catch (e) {
+        // Windows refuses a file that another process is just deleting (EPERM, not EEXIST). Falling
+        // back to memory then would forget the other processes' requests, so try again. A folder
+        // that can't be written gives the same error, but every time.
+        if (e.code === 'EPERM' || e.code === 'EACCES' || e.code === 'EBUSY') {
+          if (++refused >= MAX_REFUSED) throw e;
+          sleepSync(2);
+          continue;
+        }
         if (e.code !== 'EEXIST') throw e;
+        refused = 0;
         try { if (Date.now() - fs.statSync(lock).mtimeMs > STALE_LOCK_MS) fs.unlinkSync(lock); } catch { /* gone already */ }
         sleepSync(2);
       }
@@ -122,10 +147,10 @@ function pump(b) {
       const limit = allowedFor(b.rpm, w.priority, w.reserve);
       if (stamps.length < limit) {
         granted = true;
-        return [...stamps, { t: Date.now(), who: WHO[w.priority] ?? 'main', pid: process.pid, agent: w.agentId ?? null }];
+        return [...stamps, { t: Date.now(), who: WHO[w.priority] ?? 'main', pid: process.pid, agent: w.agentId ?? null, id: slotId(w), pending: true }];
       }
       // The slot that frees soonest is the (count - limit + 1)th oldest.
-      const sorted = stamps.map((s) => s.t).sort((x, y) => x - y);
+      const sorted = stamps.map(countedAt).sort((x, y) => x - y);
       const idx = Math.max(0, stamps.length - limit);
       waitMs = Math.max(50, sorted[idx] + WINDOW_MS - Date.now() + 50);
       return stamps;
@@ -139,15 +164,34 @@ function pump(b) {
     }
     b.waiters.shift();
     w.cleanup();
-    w.resolve();
+    w.resolve(arrivalReporter(b, slotId(w)));
   }
   notify(b);
+}
+
+const slotId = (w) => `${process.pid}-${w.seq}`;
+
+/** The function a caller gets with its slot: starts the slot's window now. Only the first call counts. */
+function arrivalReporter(b, id) {
+  let reported = false;
+  return () => {
+    if (reported) return;
+    reported = true;
+    const now = Date.now();
+    withLedger(b, (stamps) => stamps.map((s) => {
+      if (s.id !== id) return s;
+      const { pending, ...rest } = s;
+      return { ...rest, t: Math.min(now, s.t + MAX_ARRIVAL_MS) };
+    }));
+    if (b.waiters.length) pump(b); // the slot now frees sooner than the timer assumed
+  };
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
 
 /**
- * Wait for a slot, then record the request. Resolves when the request may be sent.
+ * Wait for a slot, then record the request. Resolves when the request may be sent, to a function the
+ * caller must call once the request has reached the provider (its response started, or it failed).
  * opts: { priority (0 main, 1 Cavalry, 2 Infantry), agentId, signal, onWait(seconds), reserve }.
  * Providers without an rpm limit only have the request recorded (for the usage display).
  */
@@ -157,7 +201,7 @@ export function acquire(provider, key, opts = {}) {
   if (!provider?.rpm) {
     const cut = Date.now() - WINDOW_MS;
     b.stamps = [...b.stamps.filter((s) => s.t > cut), { t: Date.now(), who: WHO[priority] ?? 'main', pid: process.pid, agent: opts.agentId ?? null }];
-    return Promise.resolve();
+    return Promise.resolve(() => {});
   }
   if (opts.signal?.aborted) return Promise.reject(abortError());
   return new Promise((resolve, reject) => {

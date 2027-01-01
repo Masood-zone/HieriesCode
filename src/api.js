@@ -306,7 +306,7 @@ async function connect({ provider, keyList, state, payload, signal, idle, on, bu
     const key = keyList[state.keyIdx];
     // Wait for a slot in the shared queue. The stall timer only starts once the request is sent.
     idle.pause?.();
-    await acquire(provider, key, {
+    const arrived = await acquire(provider, key, {
       priority: rate.priority, agentId: rate.agentId, signal: userSignal,
       onWait: (s) => { on.onRateWait?.(s); on.onRetry?.(s, `waiting for the rate limit (${provider.rpm} req/min)`); },
     });
@@ -317,7 +317,7 @@ async function connect({ provider, keyList, state, payload, signal, idle, on, bu
         responseType: 'stream',
         signal,
         timeout: 0,
-      });
+      }).finally(arrived); // the response has started, so the provider has counted the request
     } catch (err) {
       if (isAbort(err)) throw err;
       const status = err.response?.status;
