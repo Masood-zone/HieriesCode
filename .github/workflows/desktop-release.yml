@@ -1,0 +1,58 @@
+# Push a tag such as desktop-v1.0.0 to build that version and prepare its GitHub release. The release
+# stays a draft until someone looks at it and presses Publish.
+name: Desktop release
+
+on:
+  push:
+    tags: ['desktop-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: '**/pnpm-lock.yaml'
+      - name: Release notes (stops here if the tag, version and changelog disagree)
+        shell: bash
+        run: node scripts/release-notes.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm web:build
+        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec install-electron
+      - run: pnpm fire
+      - run: pnpm test
+      - run: pnpm appx
+      - run: pnpm installer
+      - name: Test the packaged app, outside the repo
+        shell: pwsh
+        run: |
+          Copy-Item release/win-unpacked "$env:RUNNER_TEMP/app" -Recurse
+          $env:HIERIES_TEST_APP = "$env:RUNNER_TEMP/app/HieriesCode.exe"
+          node --test "test/*.test.mjs"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-package-x64
+          path: desktop/release/*.appx
+      - name: Draft the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd release && sha256sum HieriesCode-Setup-*.exe > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "HieriesCode for Windows ${GITHUB_REF_NAME#desktop-v}" --notes-file "$RUNNER_TEMP/notes.md" \
+            release/HieriesCode-Setup-*.exe release/SHA256SUMS.txt

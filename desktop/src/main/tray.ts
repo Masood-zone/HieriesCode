@@ -4,11 +4,13 @@ import path from 'node:path';
 import { Menu, nativeImage, nativeTheme, Tray } from 'electron';
 import type { Activity, Command, RecentSession } from '../shared/types.js';
 import { paths } from './paths.js';
+import type { Release } from './update.js';
 
 export interface TrayActions {
   toggle: () => void;
   show: () => void;
   command: (c: Command) => void;
+  openRelease: (r: Release) => void;
   stopTurn: (id: string) => void;
   quit: () => void;
 }
@@ -24,6 +26,7 @@ export class AppTray {
   private readonly tray: Tray;
   private sessions: Activity[] = [];
   private recent: RecentSession[] = [];
+  private release: Release | null = null;
 
   constructor(private readonly actions: TrayActions) {
     this.tray = new Tray(this.icon('idle'));
@@ -34,6 +37,8 @@ export class AppTray {
 
   setActivity(sessions: Activity[]): void { this.sessions = sessions; this.update(); }
   setRecent(recent: RecentSession[]): void { this.recent = recent; this.update(); }
+
+  setRelease(release: Release): void { this.release = release; this.update(); }
 
   /** The first time the window closes to the tray, say where it went. */
   explain(): void {
@@ -62,12 +67,14 @@ export class AppTray {
     const running = this.sessions.filter((s) => s.running);
     this.tray.setToolTip(look === 'needs-you' ? 'HieriesCode: needs your answer' : look === 'working' ? 'HieriesCode: working' : 'HieriesCode');
 
-    const { show, command, stopTurn, quit } = this.actions;
+    const { show, command, openRelease, stopTurn, quit } = this.actions;
+    const release = this.release;
     const open = (s: { id: string; cwd: string }) => () => command({ type: 'open-session', id: s.id, cwd: s.cwd });
     const items: Electron.MenuItemConstructorOptions[] = [
       { label: 'Open HieriesCode', click: show },
       { label: 'New session', click: () => command({ type: 'new-session' }) },
     ];
+    if (release) items.push({ label: `Get version ${release.version}…`, click: () => openRelease(release) });
     if (waiting) items.push({ type: 'separator' }, { label: `Needs your answer: ${label(waiting.title)}`, click: open(waiting) });
     if (this.recent.length) {
       items.push({ type: 'separator' }, { label: 'Recent sessions', enabled: false });

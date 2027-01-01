@@ -46,7 +46,7 @@ describe('privacy', { concurrency: 2 }, () => {
       assert.ok(await page.locator('#prompt').isDisabled());
       await page.getByRole('button', { name: 'Agree and continue' }).click();
       await until(async () => !(await page.locator('#prompt').isDisabled()), 'the message box');
-      assert.equal(readState(f).online, true);
+      await until(() => readState(f).online === true, 'the answer to be saved'); // the page unlocks before the file is written
       model.script = [{ content: 'A private reply' }];
       await send(page, 'hello');
       await page.getByText('A private reply').waitFor({ timeout: 20_000 });

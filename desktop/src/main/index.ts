@@ -1,12 +1,13 @@
 // HieriesCode for Windows: one window over the same engine and front end as `h-chat web`, and a tray
 // icon that keeps running replies alive while the window is closed.
-import { app, BrowserWindow, dialog, nativeTheme } from 'electron';
+import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron';
 import { CHANNEL, type Activity, type Command } from '../shared/types.js';
 import { Engine } from './engine.js';
 import { answerPage } from './ipc.js';
 import { notices, show as notify } from './notify.js';
 import { lastFolder, prefs, readState, saveState } from './store.js';
 import { AppTray } from './tray.js';
+import { watchReleases, type Release } from './update.js';
 import { createWindow } from './window.js';
 
 const APP_ID = 'com.hieriestech.hieriescode'; // electron-builder.yml's appId, for the backup installer; the Store package brings its own
@@ -34,6 +35,8 @@ function command(c: Command): void {
   showWindow();
   win?.webContents.send(CHANNEL.command, c);
 }
+
+const openRelease = (r: Release): void => { void shell.openExternal(r.url); };
 
 /** Quit, asking first when that would stop a reply. */
 async function quit(): Promise<void> {
@@ -98,7 +101,7 @@ async function main(): Promise<void> {
 
   engine = new Engine(lastFolder() ?? app.getPath('home'));
   tray = new AppTray({
-    toggle: toggleWindow, show: showWindow, command,
+    toggle: toggleWindow, show: showWindow, command, openRelease,
     stopTurn: (id) => engine?.stopTurn(id),
     quit: () => void quit(),
   });
@@ -110,6 +113,10 @@ async function main(): Promise<void> {
   }
   answerPage(engine, () => win);
   openWindow(engine);
+  watchReleases((r) => {
+    tray?.setRelease(r);
+    notify({ id: 'release', cwd: '', title: `HieriesCode ${r.version} is available`, body: 'Click to see what changed and download it.' }, () => openRelease(r));
+  });
 }
 
 app.on('window-all-closed', () => app.quit());
