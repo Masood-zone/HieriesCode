@@ -1,43 +1,68 @@
-# HieriesChat CLI (`h-chat`)
+<p align="center">
+  <a href="https://hieriescodesite.vercel.app"><img src="assets/banner.svg" alt="HieriesCode: an AI coding agent that asks before it acts. For the terminal, the browser and Windows." width="100%"></a>
+</p>
 
-**Website and docs: [hieriescodesite.vercel.app](https://hieriescodesite.vercel.app)**
+<p align="center">
+  <a href="https://www.npmjs.com/package/@hieriestechcompany/hierieschat-cli"><img src="https://img.shields.io/npm/v/@hieriestechcompany/hierieschat-cli?label=npm&labelColor=14213d&color=b8963e" alt="npm version"></a>
+  <a href="https://github.com/Masood-zone/HieriesCode/releases"><img src="https://img.shields.io/github/v/release/Masood-zone/HieriesCode?filter=desktop-v*&label=Windows&labelColor=14213d&color=b8963e" alt="Latest Windows release"></a>
+  <a href="https://github.com/Masood-zone/HieriesCode/actions/workflows/desktop.yml"><img src="https://github.com/Masood-zone/HieriesCode/actions/workflows/desktop.yml/badge.svg?branch=main" alt="Desktop tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-b8963e?labelColor=14213d" alt="MIT license"></a>
+</p>
 
-An AI coding agent for your terminal **and your browser**. Ask it something in plain language and it reads your project, edits and creates files, and runs commands, asking you before it changes anything. It uses NVIDIA NIM models by default (`qwen/qwen4-35b-a3b`; also `moonshotai/kimi-k3.1-pro` with a 400K-token context, `nvidia/nemotron-3.5-super-vl-120b-a12b` and `z-ai/glm-5.3-flash`) and works with other providers too.
+<p align="center">
+  <a href="https://hieriescodesite.vercel.app"><b>Website</b></a> ·
+  <a href="https://hieriescodesite.vercel.app/docs"><b>Docs</b></a> ·
+  <a href="https://hieriescodesite.vercel.app/desktop"><b>Windows app</b></a> ·
+  <a href="https://hieriescodesite.vercel.app/changelog"><b>Changelog</b></a> ·
+  <a href="https://hieriescodesite.vercel.app/support"><b>Support</b></a>
+</p>
 
-```
-                                                                           HieriesTechCompany
- ██    ██ ████████ ██████ ██████   ████████ ██████   ██████   ██████ ██    ██   ████   ██████
- ██    ██│██───────  ██┌──██────██ ██───────  ██┌──██ ──────██ ──────██    ██│██ ───██   ██┌──
- ████████│██████     ██│  ██████ ──██████     ██│    ████   ██│      ████████│████████│  ██│
- ██┌───██│██─────    ██│  ██┌─██   ██─────    ██│     ───██ ██│      ██┌───██│██┌───██│  ██│
- ██│   ██│████████ ██████ ██│   ██ ████████ ██████ ██████ ──  ██████ ██│   ██│██│   ██│  ██│
-  ─┘    ─┘ ──────── ────── ─┘    ── ──────── ────── ──────     ────── ─┘    ─┘ ─┘    ─┘   ─┘
+# HieriesCode
 
- ┃
- ┃   add a dark-mode toggle to index.html
- ┃
- ┃   Auto · qwen/qwen4-35b-a3b NVIDIA NIM
- ┃
-  shift+tab switch mode   /model model               @ attach file   alt+v image   / commands
-```
+Describe what you want in plain language. HieriesCode reads your project, edits and creates files, runs commands, and asks before anything risky. Use it in your **terminal**, in your **browser** or as a **Windows app**. All three run the same agent, called HieriesChat; its command is `h-chat`.
 
-**New in 2.13: it works like a senior engineer.** HieriesChat now reads the code around a change and matches how your project does things, keeps changes small, says what it assumed, debugs by reproducing first and fixing the cause, checks its own work after every change (your tests or type-check, picked from the files it touched), and for UI work opens the page in a browser at phone, tablet and desktop widths to look at what it built (`render_page`, when Playwright is installed). [Checks after edits](#configuration) · [What it can do](#what-it-can-do).
+- **You stay in control.** See every edit as a diff, undo a reply's file changes, and choose [how much it may do on its own](#permission-modes).
+- **It checks its work.** After a change it runs your tests or type-check, and fixes what fails.
+- **It can delegate.** [Cavalry and Infantry](#cavalry-and-infantry-agents-that-delegate) agents take on parts of a large task, each in its own context.
+- **Your choice of model.** NVIDIA NIM by default, [other online providers](#providers-and-models), or a model on your own computer with Ollama or LM Studio.
 
-**New in 2.5: Cavalry and Infantry, and attach any file.** HieriesChat can now delegate: it sends **Cavalry** generals to lead large objectives and **Infantry** soldiers to carry out single tasks, each in its own context, all sharing your 40 requests a minute without going over. In HieriesCode you can attach any file (PDF, Word, Excel, PowerPoint, zip, audio, video, images). [Cavalry and Infantry](#cavalry-and-infantry-agents-that-delegate) · [Attaching files](#attaching-files) · [Rate limits](#rate-limits).
+## Get started
 
-**New in 2.4: HieriesCode, the web app.** Run `h-chat web` in any project and the same agent opens in your browser, with your sessions, a side panel for changes, plan and files, and settings for models, keys and skills. [More below](#use-it-in-the-browser-hieriescode).
+| | How | You need |
+|---|---|---|
+| **Windows app** | [Download the installer](https://hieriescodesite.vercel.app/desktop), open it and pick a folder | 64-bit Windows 10 (version 1809) or newer |
+| **Terminal** | Install the package, then run `h-chat` | Node.js 20.12 or newer |
+| **Browser** | Install the same package, then run `h-chat web` | Node.js 20.12 or newer |
 
-## Quick start
+For the terminal and the browser:
 
 ```bash
 npm install -g @hieriestechcompany/hierieschat-cli
-h-chat login
+h-chat login    # paste a free NVIDIA key, or: h-chat login <provider>
 cd your-project
 h-chat          # in the terminal
 h-chat web      # or in your browser
 ```
 
-## Install
+## What's new
+
+- **HieriesCode for Windows 1.0.0**: the agent in its own window, with no terminal needed. [More below](#use-it-as-a-windows-app).
+- **A website**: docs, downloads, changelog and support at [hieriescodesite.vercel.app](https://hieriescodesite.vercel.app).
+- **2.14**: pasted images are scaled down before sending, and described in text for models that can't read them.
+- **2.13**: reads the code around a change, keeps edits small, checks its own work, and opens the pages it builds in a browser to look at them.
+
+Every release is in the [changelog](https://hieriescodesite.vercel.app/changelog).
+
+## Contents
+
+- **Use it**: [Install the package](#install-the-package) · [Log in](#log-in-once) · [Terminal](#use-it-in-the-terminal) · [Browser](#use-it-in-the-browser) · [Windows app](#use-it-as-a-windows-app)
+- **The agent**: [What it can do](#what-it-can-do) · [Permission modes](#permission-modes) · [Cavalry and Infantry](#cavalry-and-infantry-agents-that-delegate) · [Attaching files](#attaching-files) · [Saved conversations](#conversations-are-saved)
+- **Set it up**: [Rate limits](#rate-limits) · [Providers and models](#providers-and-models) · [Configuration](#configuration) · [Customizing](#customizing)
+- **Build on it**: [Scripting](#scripting-print-mode-json-piping) · [Agent SDK](#agent-sdk) · [IDE integrations](#ide-integrations) · [Development](#development)
+
+## Install the package
+
+For the terminal and the browser. The [Windows app](#use-it-as-a-windows-app) has its own installer.
 
 You need **Node.js 20.12 or newer** (<https://nodejs.org>). Check with `node -v`.
 
@@ -103,7 +128,7 @@ Paste the key when asked (it shows as `***`). It is checked with NVIDIA and save
 
 On CI or in containers, set the key as an environment variable instead (`NVIDIA_API_KEY`, `GROQ_API_KEY`, …). An environment variable overrides the saved key.
 
-## Use it
+## Use it in the terminal
 
 Run `h-chat` inside the project folder you want to work on. The agent can only touch files inside that folder.
 
@@ -173,9 +198,9 @@ The prompt grows with what you type: long lines wrap, the frame and status line 
 
 **Undo.** Every file the agent writes, edits, appends to or moves is recorded per reply. `/undo` puts back the last reply's changes; `/rewind` (or `Esc` `Esc`) lets you pick how far back. If you changed one of those files yourself since, it asks before overwriting your changes. The model is told what was undone. Checkpoints last for the running session (not after `/resume` in a new process), and changes made by shell commands are not undone.
 
-## Use it in the browser (HieriesCode)
+## Use it in the browser
 
-HieriesCode is the web app that ships with the package. There is nothing else to install: after `npm install -g`, run this in the project you want to work on:
+The web app ships with the package. There is nothing else to install: after `npm install -g`, run this in the project you want to work on:
 
 ```bash
 cd your-project
@@ -205,7 +230,28 @@ What you get:
 
 Run `h-chat web` again in another folder and it opens the HieriesCode that is already running on that folder, instead of starting a second one. In the app, press `?` for the keyboard shortcuts; Ctrl/Cmd+K searches your sessions, and Settings can turn on a notification for when a reply finishes or needs approval while you're in another tab.
 
-**As a Windows app.** The same app in its own window, with a tray icon and notifications, is in [desktop/](desktop/README.md). It is not in the Microsoft Store yet.
+## Use it as a Windows app
+
+<p align="center">
+  <img src="docs/images/windows-app.png" alt="HieriesCode for Windows: a conversation with its edits shown as diffs, and the Changes panel listing two changed files" width="100%">
+</p>
+
+The same app in its own window. You don't need Node.js or a terminal to start it.
+
+1. Download the installer from the [website](https://hieriescodesite.vercel.app/desktop) or from [GitHub Releases](https://github.com/Masood-zone/HieriesCode/releases), and run it. It isn't code-signed yet, so Windows may warn about an unknown publisher; each release has a `SHA256SUMS.txt` to check your download against.
+2. Pick a project folder.
+3. Choose a model: one on your computer through [Ollama](https://ollama.com/download) or [LM Studio](https://lmstudio.ai/download), with no account or key, or an online provider.
+
+What the window adds:
+
+- **Keeps working when you close it.** Running replies continue in the notification area, and Windows tells you when one finishes or needs your approval.
+- **Asks before anything goes online.** No message goes to an online provider until you agree, and you can take that back in Settings > General.
+- **Encrypted keys.** API keys you add are encrypted with your Windows account.
+- **Report and delete.** Report any AI reply, or delete the data the app has saved, from inside the app.
+- **Fire built in.** The agent can run small programs in the Fire language, with no access to your files or the network.
+- **Tells you about new versions.** It looks on GitHub at start and once a day, and opens the release page. It never installs anything by itself.
+
+It is being prepared for the Microsoft Store and isn't there yet. macOS and Linux versions are planned; until then, use `h-chat web`.
 
 ## What it can do
 
@@ -425,21 +471,7 @@ A skill is a playbook the model loads when a task matches it. HieriesChat ships 
 .claude/skills, ~/.claude/skills         read too, so existing Claude-style skills work
 ```
 
-The same catalog installs the other component kinds. `h-chat add "<npx line>"` (or `/add <npx line>` in a session) works out the kind from the flag and puts it where HieriesChat reads it:
-
-```
-h-chat add "npx claude-code-templates@latest --command git-workflow/commit"   → commands (invoked as /commit)
-h-chat add "npx claude-code-templates@latest --agent data-ai/reviewer"       → agent types (sent with send_infantry/send_cavalry, or /reviewer)
-h-chat add "npx claude-code-templates@latest --mcp filesystem/filesystem-access" → .mcp.json (see below)
-h-chat add "npx claude-code-templates@latest --hook git-workflow/smart-commit"  → hooks in settings.json
-h-chat add "npx claude-code-templates@latest --setting common/…"                → settings merged in
-```
-
-Add `--project` to install into the project instead of your home folder. Claude Code **mods** (TypeScript function-hook plugins) are not supported: they run inside Claude Code's own engine, not here — use hooks for the same automation.
-
-### MCP servers
-
-Servers in `<project>/.mcp.json` or `~/.hierieschat/mcp.json` (`{ "mcpServers": { "name": { "command", "args", "env"?, "cwd"? } } }`) are spawned on first use and speak MCP over stdio. Their tools appear to the model as `mcp__<server>__<tool>` and follow your permission mode and deny list like any other tool. A server that fails to start is skipped with a warning — it never blocks the conversation. `/mcp` lists the configured servers.
+A `SKILL.md` looks like this:
 
 ```markdown
 ---
@@ -460,6 +492,22 @@ h-chat skills remove docker-expert
 Without a flag, skills go to `~/.hierieschat/skills`. Nothing in a skill is run during install. Skills whose licence forbids redistribution are skipped. The catalog downloads through GitHub's API (60 anonymous requests an hour); if a long list hits the limit, run the same command again later and only the missing skills are fetched.
 
 Settings: `"skills": { "readClaudeDirs": false, "disabled": ["git-workflow"], "paths": ["../shared-skills"] }`.
+
+The same catalog installs the other component kinds. `h-chat add "<npx line>"` (or `/add <npx line>` in a session) works out the kind from the flag and puts it where HieriesChat reads it:
+
+```
+h-chat add "npx claude-code-templates@latest --command git-workflow/commit"   → commands (invoked as /commit)
+h-chat add "npx claude-code-templates@latest --agent data-ai/reviewer"       → agent types (sent with send_infantry/send_cavalry, or /reviewer)
+h-chat add "npx claude-code-templates@latest --mcp filesystem/filesystem-access" → .mcp.json (see below)
+h-chat add "npx claude-code-templates@latest --hook git-workflow/smart-commit"  → hooks in settings.json
+h-chat add "npx claude-code-templates@latest --setting common/…"                → settings merged in
+```
+
+Add `--project` to install into the project instead of your home folder. Claude Code **mods** (TypeScript function-hook plugins) are not supported: they run inside Claude Code's own engine, not here — use hooks for the same automation.
+
+### MCP servers
+
+Servers in `<project>/.mcp.json` or `~/.hierieschat/mcp.json` (`{ "mcpServers": { "name": { "command", "args", "env"?, "cwd"? } } }`) are spawned on first use and speak MCP over stdio. Their tools appear to the model as `mcp__<server>__<tool>` and follow your permission mode and deny list like any other tool. A server that fails to start is skipped with a warning — it never blocks the conversation. `/mcp` lists the configured servers.
 
 ### Hooks and permissions
 
@@ -519,6 +567,35 @@ npm install -g @hieriestechcompany/hierieschat-cli@latest
 
 Your logins, settings and conversations are kept. `h-chat web` picks up the new web app the next time you start it.
 
+**Windows app:** download the new installer and run it over the old version. Your conversations and settings stay.
+
+## Development
+
+| Folder | What is in it |
+|---|---|
+| `cli.js`, `src/` | The command line and the agent: models, tools, permissions, sessions, and the local server for the browser |
+| `sdk.js` | The [Agent SDK](#agent-sdk) |
+| `web/` | The app you see in the browser and in the Windows window |
+| `desktop/` | The Windows app around it ([how to build, test and release it](desktop/README.md)) |
+| `skills/`, `agents/`, `commands/` | The skills, agent types and commands that ship with it |
+| `test/` | Tests for the command line and the agent |
+
+With Node.js and [pnpm](https://pnpm.io) installed:
+
+```bash
+pnpm install
+pnpm web:build    # build the web app
+pnpm test         # test the command line and the agent
+pnpm web:test     # test the web app
+node cli.js       # run it from source
+```
+
+Pushing a `desktop-v<version>` tag builds and tests the Windows app and drafts its GitHub release. The website picks up the download and the changes once the release is published.
+
+## Help
+
+See the [support page](https://hieriescodesite.vercel.app/support) for common problems, or [open an issue](https://github.com/Masood-zone/HieriesCode/issues). Issues are public, so leave out private code and keys. Read the [privacy policy](https://hieriescodesite.vercel.app/privacy).
+
 ## License
 
-MIT
+[MIT](LICENSE)
