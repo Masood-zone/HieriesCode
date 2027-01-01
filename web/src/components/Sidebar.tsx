@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Archive, Check, ChevronDown, ChevronRight, ChevronsUpDown, FolderOpen, FolderPlus, History, MessageSquare, Monitor, Moon, MoreHorizontal, Pencil, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings as SettingsIcon, Sun, Trash2, X } from 'lucide-react';
 import { api, type Project, type SavedSession } from '../api';
+import { platform } from '../platform';
 import { getTheme, onThemeChange, setTheme, type Theme } from '../theme';
 import { DRAFTS_EVENT, draftSessions, type Draft } from '../drafts';
 import { LogoMark, Wordmark } from './Logo';
@@ -328,9 +329,10 @@ function ProjectPicker({ cwd, name, onProject }: { cwd: string | null; name: str
   );
 }
 
-/** "Open another folder…": the web app has no folder picker, so it takes a path (platform.pickFolder later). */
+/** "Open another folder…": the desktop app's folder picker; the browser has none, so it takes a path. */
 export function OpenFolder({ onOpen, compact = true }: { onOpen: (cwd: string) => void; compact?: boolean }) {
-  const [editing, setEditing] = useState(!compact);
+  const pick = platform.pickFolder;
+  const [editing, setEditing] = useState(!compact && !pick);
   const [path, setPath] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -346,7 +348,7 @@ export function OpenFolder({ onOpen, compact = true }: { onOpen: (cwd: string) =
   };
   if (!editing) {
     return (
-      <button type="button" onClick={() => setEditing(true)} className="mt-1 flex w-full items-center gap-2 border-t border-border px-2.5 pt-2.5 pb-1.5 text-[13px] font-medium text-gold-text">
+      <button type="button" onClick={() => { if (pick) void pick().then((dir) => { if (dir) onOpen(dir); }); else setEditing(true); }} className="mt-1 flex w-full items-center gap-2 border-t border-border px-2.5 pt-2.5 pb-1.5 text-[13px] font-medium text-gold-text">
         <FolderPlus size={14} />Open another folder…
       </button>
     );

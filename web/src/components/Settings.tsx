@@ -3,6 +3,7 @@
 // saved in ~/.hierieschat/config.json; the page only ever sees the masked form.
 import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Eye, EyeOff, Keyboard, Loader2, Lock, Monitor, Moon, Pencil, Plus, Sparkles, Sun, Trash2, X } from 'lucide-react';
+import { desktop, type DesktopPrefs } from '../platform';
 import { notificationsSupported, notifyEnabled, setNotify } from '../attention';
 import { getTheme, onThemeChange, setTheme, type Theme } from '../theme';
 import { api, ApiError, type ModelGroup, type ProviderInfo, type SkillInfo, type UserSettings } from '../api';
@@ -12,8 +13,9 @@ import { RankIcon } from './Agents';
 import { BUILD_VERSION } from '../changelog';
 import { CommandsTab, HooksTab, McpTab } from './ManageTabs';
 
-type Tab = 'models' | 'permissions' | 'agents' | 'skills' | 'commands' | 'mcp' | 'hooks' | 'appearance';
+type Tab = 'general' | 'models' | 'permissions' | 'agents' | 'skills' | 'commands' | 'mcp' | 'hooks' | 'appearance';
 const TABS: { id: Tab; label: string }[] = [
+  ...(desktop ? [{ id: 'general', label: 'General' } as const] : []),
   { id: 'models', label: 'Models & providers' }, { id: 'permissions', label: 'Permissions & thinking' }, { id: 'agents', label: 'Cavalry & Infantry' }, { id: 'skills', label: 'Skills' }, { id: 'commands', label: 'Commands' }, { id: 'mcp', label: 'MCP servers' }, { id: 'hooks', label: 'Hooks' }, { id: 'appearance', label: 'Appearance' },
 ];
 
@@ -54,6 +56,7 @@ export function SettingsPage({ sessionId, onKeysChanged, onShortcuts, onChangelo
           </nav>
           <div className="min-w-0 flex-1">
             {err && <p role="alert" className="mb-4 rounded-card bg-danger-tint px-4 py-3 text-[14px] text-danger">{err}</p>}
+            {tab === 'general' && <GeneralTab />}
             {tab === 'models' && <ModelsTab sessionId={sessionId} settings={settings} save={save} onKeysChanged={onKeysChanged} />}
             {tab === 'permissions' && settings && <PermissionsTab settings={settings} save={save} />}
             {tab === 'agents' && <AgentsTab sessionId={sessionId} />}
@@ -199,6 +202,26 @@ function Toggle({ label, note, on, onChange }: { label: string; note: string; on
   );
 }
 
+/** The desktop window's own settings, kept by the app rather than in the settings file the terminal reads. */
+function GeneralTab() {
+  const [prefs, setPrefs] = useState<DesktopPrefs | null>(null);
+  useEffect(() => { void desktop?.getPrefs().then(setPrefs); }, []);
+  const change = (p: Partial<DesktopPrefs>) => { void desktop?.setPrefs(p).then(setPrefs); };
+  if (!prefs) return null;
+  return (
+    <section>
+      <h2 className="mb-3 font-display text-[18px] font-semibold">General</h2>
+      <div className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
+        <Toggle label="Keep running in the tray when I close the window" note="Running replies carry on. To close HieriesCode fully, right-click its tray icon and choose Quit."
+          on={prefs.closeToTray} onChange={(closeToTray) => change({ closeToTray })} />
+        <Toggle label="Notify me when HieriesCode finishes or needs approval" note="Only while you’re in another window. Clicking a notification opens its session."
+          on={prefs.notifications} onChange={(notifications) => change({ notifications })} />
+      </div>
+      {desktop?.version && <p className="mt-4 text-[13px] text-muted">HieriesCode for Windows {desktop.version}</p>}
+    </section>
+  );
+}
+
 /** Browser notifications: kept in this browser, not in the settings file the terminal reads. */
 function NotifySection() {
   const [on, setOn] = useState(notifyEnabled);
@@ -241,7 +264,7 @@ function PermissionsTab({ settings, save }: { settings: UserSettings; save: (p: 
           <Toggle label="Summarise long conversations" note="Older messages are summarised automatically when the context is 80% full." on={settings.autoCompact} onChange={(v) => save({ autoCompact: v })} />
         </div>
       </section>
-      <NotifySection />
+      {!desktop && <NotifySection />}
     </div>
   );
 }
@@ -318,7 +341,7 @@ function AppearanceTab() {
   return (
     <section>
       <h2 className="mb-1 font-display text-[18px] font-semibold">Appearance</h2>
-      <p className="mb-3 text-[14px] text-muted">The theme applies to this browser only. The button beside Settings in the sidebar cycles through the same three choices.</p>
+      <p className="mb-3 text-[14px] text-muted">{desktop ? 'The theme applies to this app only.' : 'The theme applies to this browser only.'} The button beside Settings in the sidebar cycles through the same three choices.</p>
       <div role="radiogroup" aria-label="Theme" className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
         {options.map(({ id, label, note, Icon }) => (
           <label key={id} className={`flex cursor-pointer items-start gap-3 px-5 py-4 ${theme === id ? 'bg-gold-tint' : 'hover:bg-sidebar'}`}>

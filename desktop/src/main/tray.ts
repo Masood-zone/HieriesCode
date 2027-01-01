@@ -1,0 +1,83 @@
+// The tray icon: what HieriesCode is doing while its window is closed, and how to get back to it.
+// Approvals are never answered here: the user has to see the command or the change first.
+import path from 'node:path';
+import { Menu, nativeImage, nativeTheme, Tray } from 'electron';
+import type { Activity, Command, RecentSession } from '../shared/types.js';
+import { paths } from './paths.js';
+
+export interface TrayActions {
+  toggle: () => void;
+  show: () => void;
+  command: (c: Command) => void;
+  stopTurn: (id: string) => void;
+  quit: () => void;
+}
+
+type Look = 'idle' | 'working' | 'needs-you';
+const MAX_TITLE = 48;
+const label = (title: string | null): string => {
+  const t = (title || 'Untitled session').replace(/&/g, '&&'); // a single & marks a shortcut letter in a menu
+  return t.length > MAX_TITLE ? `${t.slice(0, MAX_TITLE - 1)}…` : t;
+};
+
+export class AppTray {
+  private readonly tray: Tray;
+  private sessions: Activity[] = [];
+  private recent: RecentSession[] = [];
+
+  constructor(private readonly actions: TrayActions) {
+    this.tray = new Tray(this.icon('idle'));
+    this.tray.on('click', actions.toggle);
+    nativeTheme.on('updated', this.update);
+    this.update();
+  }
+
+  setActivity(sessions: Activity[]): void { this.sessions = sessions; this.update(); }
+  setRecent(recent: RecentSession[]): void { this.recent = recent; this.update(); }
+
+  /** The first time the window closes to the tray, say where it went. */
+  explain(): void {
+    this.tray.displayBalloon({ title: 'HieriesCode is still running', content: 'It keeps working here in the tray. To close it fully, right-click this icon and choose Quit.', iconType: 'info' });
+  }
+
+  destroy(): void {
+    nativeTheme.off('updated', this.update);
+    this.tray.destroy();
+  }
+
+  private look(): Look {
+    if (this.sessions.some((s) => s.waiting)) return 'needs-you';
+    return this.sessions.some((s) => s.running) ? 'working' : 'idle';
+  }
+
+  private icon(look: Look): Electron.NativeImage {
+    const taskbar = nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark' : 'light';
+    return nativeImage.createFromPath(path.join(paths.trayIcons, `${look}-${taskbar}.png`));
+  }
+
+  private readonly update = (): void => {
+    const look = this.look();
+    this.tray.setImage(this.icon(look));
+    const waiting = this.sessions.find((s) => s.waiting);
+    const running = this.sessions.filter((s) => s.running);
+    this.tray.setToolTip(look === 'needs-you' ? 'HieriesCode: needs your answer' : look === 'working' ? 'HieriesCode: working' : 'HieriesCode');
+
+    const { show, command, stopTurn, quit } = this.actions;
+    const open = (s: { id: string; cwd: string }) => () => command({ type: 'open-session', id: s.id, cwd: s.cwd });
+    const items: Electron.MenuItemConstructorOptions[] = [
+      { label: 'Open HieriesCode', click: show },
+      { label: 'New session', click: () => command({ type: 'new-session' }) },
+    ];
+    if (waiting) items.push({ type: 'separator' }, { label: `Needs your answer: ${label(waiting.title)}`, click: open(waiting) });
+    if (this.recent.length) {
+      items.push({ type: 'separator' }, { label: 'Recent sessions', enabled: false });
+      for (const s of this.recent) items.push({ label: label(s.title), click: open(s) });
+    }
+    if (running.length) {
+      items.push({ type: 'separator' });
+      for (const s of running) items.push({ label: running.length === 1 ? 'Stop current reply' : `Stop: ${label(s.title)}`, click: () => stopTurn(s.id) });
+    }
+    items.push({ type: 'separator' }, { label: 'Settings', click: () => command({ type: 'settings' }) }, { type: 'separator' }, { label: 'Quit HieriesCode', click: quit });
+    this.tray.setContextMenu(Menu.buildFromTemplate(items));
+  };
+}

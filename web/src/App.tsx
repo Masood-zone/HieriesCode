@@ -9,7 +9,10 @@ import { ImagePlus } from 'lucide-react';
 import { api, hasToken, startFolder, type ProviderInfo } from './api';
 import { useSession, type SessionTarget } from './session';
 import { lastSessionFor } from './lastSession';
+import { desktop, type DesktopCommand } from './platform';
 import { Wordmark } from './components/Logo';
+import { TitleBar } from './components/TitleBar';
+import { ChooseFolder } from './components/ChooseFolder';
 import { PlanBanner, TopBar, UltraBanner } from './components/Shell';
 import { Rail, Sidebar } from './components/Sidebar';
 import { Home } from './components/Home';
@@ -49,11 +52,24 @@ export default function App() {
   // chat) lands back on the conversation instead of a fresh Home screen.
   const [target, setTarget] = useState<Target>(() => ({ key: 0, cwd: startFolder(), resume: lastSessionFor(startFolder()) }));
   const go = useCallback((t: SessionTarget) => setTarget((cur) => ({ key: cur.key + 1, cwd: t.cwd ?? null, resume: t.resume ?? null })), []);
+  const [title, setTitle] = useState<string | null>(null);
   if (!hasToken()) return <NoToken />;
-  return <><SessionView key={target.key} target={target} go={go} /><UpdateToast /></>;
+  if (!desktop) return <><SessionView key={target.key} target={target} go={go} /><UpdateToast /></>;
+  // The desktop window: its own title bar, and a folder the user chose before anything else. The
+  // Store updates the app, so there is no update toast.
+  return (
+    <div className="flex h-full flex-col">
+      <TitleBar title={target.cwd ? title : null} />
+      <div className="min-h-0 flex-1">
+        {target.cwd
+          ? <SessionView key={target.key} target={target} go={go} onTitle={setTitle} />
+          : <ChooseFolder onOpen={(cwd) => go({ cwd })} />}
+      </div>
+    </div>
+  );
 }
 
-function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) => void }) {
+function SessionView({ target, go, onTitle }: { target: Target; go: (t: SessionTarget) => void; /** The desktop title bar shows the session's name. */ onTitle?: (title: string) => void }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const s = useSession(target, () => setRefreshKey((k) => k + 1));
   const { info, state } = s;
@@ -115,6 +131,20 @@ function SessionView({ target, go }: { target: Target; go: (t: SessionTarget) =>
       ? (waitingFor.preview?.kind === 'command' ? waitingFor.preview.command : waitingFor.subject ? `${waitingFor.title}: ${waitingFor.subject}` : waitingFor.title)
       : undefined,
   });
+
+  useEffect(() => { onTitle?.(title); }, [onTitle, title]);
+  useEffect(() => { if (info?.cwd) desktop?.folderOpened(info.cwd); }, [info?.cwd]);
+  // The tray menu and notifications. Read through a ref, so the listener always sees the current session.
+  const onCommand = useRef<(c: DesktopCommand) => void>(() => {});
+  onCommand.current = (c) => {
+    if (c.type === 'settings') { setView('settings'); setRailOpen(false); }
+    else if (c.type === 'new-session') go({ cwd: info?.cwd ?? target.cwd });
+    // The engine lost its open sessions; conversations are saved, so the same one opens again.
+    else if (c.type === 'engine-restarted') go({ cwd: info?.cwd ?? target.cwd, resume: state.items.length ? info?.id : null });
+    else if (c.id === info?.id) setView('session');
+    else go({ cwd: c.cwd, resume: c.id });
+  };
+  useEffect(() => desktop?.onCommand((c) => onCommand.current(c)), []);
 
   const mode = state.mode ?? info?.mode ?? null;
   // The UltraCode banner is a brief notice, not a permanent strip: show it for 2 s when the mode

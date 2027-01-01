@@ -88,8 +88,11 @@ function sameToken(given, token) {
 /**
  * Start the server. opts: { host = '127.0.0.1', port = 0 (any free port), cwd, token (random if
  * omitted), settings (default: the settings files for cwd), distDir (the built web app),
- * origins: [] extra allowed origins (the Vite dev server), log(message) }.
- * Resolves to { port, token, url, close() }; url opens the app with the token.
+ * origins: [] extra allowed origins (the Vite dev server), log(message),
+ * onActivity(sessions): called after a reply starts or ends and when a question opens or closes,
+ * with every open session as { id, title, cwd, running, waiting, outcome } (the desktop tray),
+ * listOwnFolder (true): show cwd among the projects even without saved sessions }.
+ * Resolves to { port, token, url, close(), stopTurn(id) }; url opens the app with the token.
  */
 export async function startServer(opts = {}) {
   const host = opts.host ?? '127.0.0.1';
@@ -145,8 +148,25 @@ export async function startServer(opts = {}) {
   const allowedHosts = () => new Set([...LOOPBACK].map((h) => `${h}:${port}`));
   const allowedOrigins = () => new Set([...[...LOOPBACK].map((h) => `http://${h}:${port}`), ...extraOrigins]);
 
+  // ── Activity (for a host that shows it outside the page) ──────────────────
+  let activityTimer = null;
+  const WAITING = { permission_request: 'approval', plan_request: 'plan', question_request: 'question' };
+  /** Report soon, once: an entry's state settles just after the event that announces it. */
+  function activity() {
+    if (!opts.onActivity || activityTimer) return;
+    activityTimer = setTimeout(() => {
+      activityTimer = null;
+      const list = [...open.values()].map((e) => ({
+        id: e.id, title: sessionTitle(e.session), cwd: e.session.cwd, running: e.running,
+        waiting: WAITING[[...e.pending.values()][0]?.request.type] ?? null, outcome: e.outcome ?? null,
+      }));
+      try { opts.onActivity(list); } catch (e) { log(`activity: ${e?.message ?? e}`); }
+    }, 0);
+  }
+
   // ── Sessions ──────────────────────────────────────────────────────────────
   function emitTo(entry, event) {
+    if (ACTIVITY_EVENTS.has(event?.type)) activity();
     const e = { ...plain(event), seq: ++entry.seq, at: Date.now() };
     let data;
     try { data = JSON.stringify(e); } catch { data = JSON.stringify({ type: 'notice', level: 'warn', text: `Could not send a ${event?.type} event`, seq: e.seq }); }
@@ -158,11 +178,10 @@ export async function startServer(opts = {}) {
   function summary(entry) {
     const s = entry.session;
     const p = s.provider;
-    const first = s.messages.find((m) => m.role === 'user');
     return {
       id: entry.id, cwd: s.cwd, cwdShort: shortPath(s.cwd), folder: path.basename(s.cwd), branch: gitBranch(s.cwd),
       empty: isEmptyFolder(s.cwd),
-      title: s.customTitle || (first ? titleOf(first.content) : null),
+      title: sessionTitle(s),
       model: s.modelSpec, mode: s.permissions.mode, running: entry.running,
       effort: s.effort ?? null, thinking: !!s.thinking, autoThinking: s.autoThinking !== false,
       effortLevels: effortLevelsFor(s.provider, s.model),
@@ -339,13 +358,14 @@ export async function startServer(opts = {}) {
     const controller = new AbortController();
     entry.controller = controller;
     entry.running = true;
+    entry.outcome = null;
     emitTo(entry, { type: 'turn_start', text: raw, notes, expanded: expanded?.kind ?? null });
     const io = { emit: (e) => { if (entry.controller === controller) emitTo(entry, e); }, request: requester(entry, controller.signal) };
     const turn = runTurn(session, input, io, controller.signal);
     entry.turn = turn;
     turn.then(
-      (stats) => { if (entry.controller === controller) emitTo(entry, { type: 'turn_end', stats: turnStats(stats) }); },
-      (err) => { if (entry.controller === controller) emitTo(entry, { type: 'turn_error', message: String(err?.message ?? err).slice(0, 800) }); },
+      (stats) => { if (entry.controller !== controller) return; entry.outcome = controller.signal.aborted ? 'stopped' : 'done'; emitTo(entry, { type: 'turn_end', stats: turnStats(stats) }); },
+      (err) => { if (entry.controller !== controller) return; entry.outcome = controller.signal.aborted ? 'stopped' : 'error'; emitTo(entry, { type: 'turn_error', message: String(err?.message ?? err).slice(0, 800) }); },
     ).finally(() => {
       if (entry.controller !== controller) return; // abandoned: a newer state owns the entry
       entry.controller = null;
@@ -362,6 +382,7 @@ export async function startServer(opts = {}) {
       entry.controller = null;
       entry.running = false;
       entry.turn = null;
+      entry.outcome = 'stopped';
       abandonTurn(entry.session);
       emitTo(entry, { type: 'turn_end', stats: { interrupted: true, abandoned: true } });
     }
@@ -557,6 +578,7 @@ export async function startServer(opts = {}) {
           interrupt(live, true);
           for (const c of live.clients) c.end();
           open.delete(live.id);
+          activity();
         }
         // Files uploaded for this conversation go with it.
         let messages = live?.session.messages ?? [];
@@ -710,6 +732,7 @@ export async function startServer(opts = {}) {
         interrupt(entry, true);
         for (const c of entry.clients) c.end();
         open.delete(entry.id);
+        activity();
         return send(res, 200, { ok: true });
       }
       throw new HttpError(404, 'Not found.');
@@ -820,7 +843,8 @@ export async function startServer(opts = {}) {
       const here = { cwd, name: path.basename(cwd), updated: null, sessions: listSessions(cwd).length };
       const rest = listProjects().filter((p) => path.resolve(p.cwd) !== cwd && fs.existsSync(p.cwd));
       const recent = listProjects().find((p) => path.resolve(p.cwd) === cwd);
-      return send(res, 200, { projects: [{ ...here, updated: recent?.updated ?? null }, ...rest].slice(0, 12).map((p) => ({ ...p, cwdShort: shortPath(p.cwd) })) });
+      const own = opts.listOwnFolder === false && !recent ? [] : [{ ...here, updated: recent?.updated ?? null }];
+      return send(res, 200, { projects: [...own, ...rest].slice(0, 12).map((p) => ({ ...p, cwdShort: shortPath(p.cwd) })) });
     }
 
     if (m === 'GET' && parts[0] === 'models') {
@@ -1003,6 +1027,7 @@ export async function startServer(opts = {}) {
   const close = () => new Promise((resolve) => {
     stopRateWatch();
     clearTimeout(restartTimer);
+    clearTimeout(activityTimer);
     for (const t of rateTimers.values()) clearTimeout(t);
     for (const entry of open.values()) {
       entry.controller?.abort();
@@ -1013,7 +1038,10 @@ export async function startServer(opts = {}) {
     server.closeAllConnections?.();
   });
 
-  return { port, token, url: `http://127.0.0.1:${port}/#token=${token}`, close, server };
+  /** Stop the reply running in a session, as the page's stop button does. False when none runs. */
+  const stopTurn = (id) => { const entry = open.get(String(id ?? '')); return entry ? interrupt(entry, false) : false; };
+
+  return { port, token, url: `http://127.0.0.1:${port}/#token=${token}`, close, stopTurn, server };
 }
 
 function send(res, status, data) {
@@ -1071,6 +1099,15 @@ export function gitBranch(cwd) {
     } catch { /* not here */ }
     if (path.dirname(dir) === dir) return null;
   }
+}
+
+/** Events after which the host's view of the sessions (opts.onActivity) is out of date. */
+const ACTIVITY_EVENTS = new Set(['turn_start', 'turn_end', 'turn_error', 'permission_request', 'plan_request', 'question_request', 'request_closed', 'title']);
+
+/** The name the user gave a session, else its first message; null before that. */
+function sessionTitle(s) {
+  const first = s.messages.find((m) => m.role === 'user');
+  return s.customTitle || (first ? titleOf(first.content) : null);
 }
 
 /** A session title: the first thing the user asked, on one line (as sessions.js saves it). */

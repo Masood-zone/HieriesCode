@@ -310,6 +310,45 @@ test('interrupt aborts the turn, and a pending question is closed as "no"', asyn
   assert.equal((await json(`/api/sessions/${s2.id}`)).body.running, false);
 });
 
+test('onActivity tells a host what runs and waits, and stopTurn stops a reply', async () => {
+  const reports = [];
+  let wake = () => {};
+  const s = await startServer({ cwd: project, settings, onActivity: (list) => { reports.push(list); wake(); } });
+  const call2 = (p, body) => fetch(`http://127.0.0.1:${s.port}${p}`, { method: 'POST', headers: { [TOKEN_HEADER]: s.token, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  /** The first report (new ones only) where the session matches. */
+  const report = async (id, ok) => {
+    const end = Date.now() + 10_000;
+    for (;;) {
+      while (reports.length) { const row = reports.shift().find((x) => x.id === id); if (row && ok(row)) return row; }
+      if (Date.now() > end) throw new Error('no matching activity report');
+      await new Promise((r) => { wake = r; setTimeout(r, 200); });
+    }
+  };
+  let release = () => {};
+  try {
+    const { id } = await call2('/api/sessions', { mode: 'manual' });
+    script = [call('c1', 'run_command', { command: 'echo hi' }), { content: 'ok' }];
+    await call2(`/api/sessions/${id}/prompt`, { text: 'run it' });
+    const waiting = await report(id, (r) => r.waiting);
+    assert.equal(waiting.waiting, 'approval');
+    assert.equal(waiting.title, 'run it');
+    assert.equal(waiting.cwd, project);
+    assert.equal(waiting.running, true);
+    const { pending } = await (await fetch(`http://127.0.0.1:${s.port}/api/sessions/${id}`, { headers: { [TOKEN_HEADER]: s.token } })).json();
+    await call2(`/api/sessions/${id}/answer`, { id: pending[0].id, choice: 'yes' });
+    const done = await report(id, (r) => !r.running);
+    assert.deepEqual([done.waiting, done.outcome], [null, 'done']);
+
+    hold = new Promise((r) => { release = r; });
+    await call2(`/api/sessions/${id}/prompt`, { text: 'again' });
+    await report(id, (r) => r.running);
+    assert.equal(s.stopTurn('nope'), false);
+    assert.equal(s.stopTurn(id), true);
+    assert.equal((await report(id, (r) => !r.running)).outcome, 'stopped');
+    assert.equal(s.stopTurn(id), false);
+  } finally { release(); hold = null; script = []; await s.close(); }
+});
+
 test('mode and model can be changed; bad values are refused', async () => {
   const s = await newSession();
   assert.equal((await json(`/api/sessions/${s.id}/mode`, { method: 'POST', body: { mode: 'plan' } })).body.mode, 'plan');

@@ -11,6 +11,7 @@ export const paths = {
   engineHost: path.join(dist, 'engine', 'host.mjs'),
   /** src/, skills/, commands/, agents/ and node_modules/ of the agent. */
   engineDir: packaged ? path.join(process.resourcesPath, 'engine') : repo,
+  trayIcons: path.join(dist, 'icons', 'tray'),
   /** The built front end. */
   webDir: packaged ? path.join(process.resourcesPath, 'engine', 'web', 'dist') : path.join(repo, 'web', 'dist'),
 };

@@ -3,21 +3,34 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { utilityProcess, type UtilityProcess } from 'electron';
+import type { Activity, RecentSession } from '../shared/types.js';
 import { paths } from './paths.js';
 import { readState, saveState } from './store.js';
 
 type HostMessage =
   | { type: 'ready'; port: number }
   | { type: 'failed'; message: string }
-  | { type: 'log'; text: string };
+  | { type: 'log'; text: string }
+  | { type: 'activity'; sessions: Activity[] }
+  | { type: 'recent'; sessions: RecentSession[] };
 
 const MAX_CRASHES = 5;
 const CRASH_WINDOW_MS = 60_000;
 const START_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 3_000;
 
-/** Events: 'down' (crashed, restarting), 'up' (serving again), 'dead' (message: gave up). */
-export class Engine extends EventEmitter {
+interface EngineEvents {
+  /** It crashed and is being restarted. */
+  down: [];
+  /** It serves again; moved: on another port. */
+  up: [{ moved: boolean }];
+  /** It kept crashing, so it stays down. */
+  dead: [message: string];
+  activity: [Activity[]];
+  recent: [RecentSession[]];
+}
+
+export class Engine extends EventEmitter<EngineEvents> {
   readonly token = crypto.randomBytes(32).toString('base64url');
   port = 0;
   private child: UtilityProcess | null = null;
@@ -39,6 +52,8 @@ export class Engine extends EventEmitter {
       child.stderr?.on('data', (d: Buffer) => process.stderr.write(d));
       child.on('message', (m: HostMessage) => {
         if (m.type === 'log') console.log(`engine: ${m.text}`);
+        if (m.type === 'activity') this.emit('activity', m.sessions);
+        if (m.type === 'recent') this.emit('recent', m.sessions);
         if (m.type === 'failed') { clearTimeout(timer); reject(new Error(m.message)); }
         if (m.type === 'ready') {
           ready = true;
@@ -61,8 +76,11 @@ export class Engine extends EventEmitter {
     });
   }
 
+  stopTurn(id: string): void { this.child?.postMessage({ type: 'stop-turn', id }); }
+
   private async recover(): Promise<void> {
     this.emit('down');
+    this.emit('activity', []); // its replies died with it
     const before = this.port;
     for (;;) {
       const now = Date.now();

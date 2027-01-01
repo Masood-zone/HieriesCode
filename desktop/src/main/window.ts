@@ -1,5 +1,5 @@
 // The one window. The page is the engine's own front end, so it gets no Node access and can go nowhere else.
-import { BrowserWindow, screen, shell, type WebContents } from 'electron';
+import { BrowserWindow, nativeTheme, screen, shell, type WebContents } from 'electron';
 import type { Engine } from './engine.js';
 import { paths } from './paths.js';
 import { readState, saveState } from './store.js';
@@ -38,17 +38,39 @@ function lockDown(contents: WebContents, engine: Engine): void {
   contents.session.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
 }
 
+/** Title bar height; the page's own bar (web/src/components/TitleBar.tsx) is as tall. */
+const TITLE_BAR = 40;
+/** --color-bg, --color-sidebar and --color-text from web/src/index.css, for the part Windows paints. */
+const COLOURS = {
+  light: { page: '#fbf9f4', bar: '#f5f1e6', symbols: '#14213d' },
+  dark: { page: '#15171e', bar: '#1a1d26', symbols: '#ece9e0' },
+};
+function colours() {
+  const { theme, dark } = readState();
+  const isDark = !theme || theme === 'system' ? nativeTheme.shouldUseDarkColors : !!dark;
+  return COLOURS[isDark ? 'dark' : 'light'];
+}
+
+/** Give the window buttons the page's theme. */
+export function paintTitleBar(win: BrowserWindow): void {
+  const c = colours();
+  win.setBackgroundColor(c.page);
+  win.setTitleBarOverlay({ color: c.bar, symbolColor: c.symbols, height: TITLE_BAR });
+}
+
 export function createWindow(engine: Engine): BrowserWindow {
+  const c = colours();
   const win = new BrowserWindow({
     ...savedBounds(),
     minWidth: MIN.width, minHeight: MIN.height,
-    show: false, title: 'HieriesCode', backgroundColor: '#fbf9f4', autoHideMenuBar: true,
+    show: false, title: 'HieriesCode', autoHideMenuBar: true,
+    backgroundColor: c.page, titleBarStyle: 'hidden', titleBarOverlay: { color: c.bar, symbolColor: c.symbols, height: TITLE_BAR },
     webPreferences: { preload: paths.preload, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: true },
   });
   if (readState().bounds?.maximized) win.maximize();
   lockDown(win.webContents, engine);
   win.once('ready-to-show', () => win.show());
   win.on('close', () => saveState({ bounds: { ...win.getNormalBounds(), maximized: win.isMaximized() } }));
-  void win.loadURL(`${engine.origin}/#token=${engine.token}`);
+  void win.loadURL(engine.origin); // the page gets its token from the preload script
   return win;
 }
