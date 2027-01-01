@@ -79,7 +79,15 @@
 .animate-fade { animation: fade-in 140ms ease-out; }
 .animate-slide-up { animation: slide-up 160ms ease-out; }
 
+/* The flame (Ember.tsx): a slow sway and a breathing core, not a blink. */
+@keyframes ember-sway { 0%, 100% { transform: scale(1) skewX(0deg); } 30% { transform: scale(0.97, 1.04) skewX(-2.5deg); } 65% { transform: scale(1.03, 0.95) skewX(2.5deg); } }
+@keyframes ember-core { 0%, 100% { opacity: 0.75; } 50% { opacity: 1; } }
+.ember path { transform-box: fill-box; transform-origin: 50% 100%; }
+.ember[data-lit] .ember-flame { animation: ember-sway 1.6s ease-in-out infinite; }
+.ember[data-lit] .ember-core { animation: ember-core 1.1s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
+  .ember[data-lit] path { animation: none !important; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 

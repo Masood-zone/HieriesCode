@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, TriangleAlert } from 'lucide-react';
 import type { Mode } from '../api';
+import { Ember } from './Ember';
 import { Backdrop, Presence } from './Motion';
 
 export const MODES: Mode[] = ['auto', 'manual', 'plan', 'ultracode'];
@@ -93,7 +94,7 @@ export function ModeSlider({ modes, mode, onSelect, label = 'Permission mode' }:
       </div>
       {/* The description follows the stop you're on; it slides up when it changes. */}
       <p key={modes[shown]} className="animate-slide-up mt-2 flex items-start gap-2 text-[13px] leading-snug text-muted">
-        <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${MODE_INFO[modes[shown]].dot}`} aria-hidden />
+        {modes[shown] === 'ultracode' ? <Ember size={13} className="mt-0.5 text-danger" /> : <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${MODE_INFO[modes[shown]].dot}`} aria-hidden />}
         {MODE_INFO[modes[shown]].info}
       </p>
     </div>
@@ -126,7 +127,7 @@ export function ModePill({ mode, onChange }: { mode: Mode; onChange: (m: Mode) =
       <button ref={button} type="button" aria-haspopup="dialog" aria-expanded={open} title="Permission mode (Shift+Tab to switch)"
         onClick={() => setOpen(!open)}
         className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] font-medium transition-colors duration-200 ${info.tone}`}>
-        <span className={`h-2 w-2 rounded-full transition-colors duration-200 ${info.dot}`} />{info.pill}<ChevronDown size={13} className="opacity-60" />
+        {mode === 'ultracode' ? <Ember size={13} /> : <span className={`h-2 w-2 rounded-full transition-colors duration-200 ${info.dot}`} />}{info.pill}<ChevronDown size={13} className="opacity-60" />
       </button>
       {open && (
         <div role="dialog" aria-label="Permission mode"

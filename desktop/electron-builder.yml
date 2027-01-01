@@ -14,6 +14,9 @@ extraResources:
   - from: build/engine/${arch}
     to: engine
     filter: ["**/*"]
+  - from: build/fire/${arch}
+    to: fire
+    filter: ["**/*"]
 win:
   executableName: HieriesCode
 appx:

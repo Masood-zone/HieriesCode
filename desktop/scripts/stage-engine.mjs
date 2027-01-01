@@ -28,5 +28,13 @@ for (const arch of arches) {
   for (const name of ['pnpm-lock.yaml', 'pnpm-workspace.yaml']) fs.rmSync(path.join(out, name), { force: true });
   const native = path.join(out, 'node_modules', '@img', `sharp-win32-${arch}`);
   if (!fs.existsSync(native)) throw new Error(`sharp's ${arch} binary is missing from ${native}.`);
+  // Fire's tool goes beside the engine. It exists for x64 only; the ARM64 app works without it.
+  const fire = path.join(desktop, 'build', 'fire', arch);
+  fs.rmSync(fire, { recursive: true, force: true });
+  fs.mkdirSync(fire, { recursive: true });
+  if (arch === 'x64') {
+    if (!fs.existsSync(path.join(desktop, 'vendor', 'fire', 'fire.exe'))) throw new Error('vendor/fire is missing. Run "pnpm fire" first.');
+    fs.cpSync(path.join(desktop, 'vendor', 'fire'), fire, { recursive: true });
+  }
   console.log(`Engine for ${arch} staged in ${out}`);
 }

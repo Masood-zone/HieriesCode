@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { utilityProcess, type UtilityProcess } from 'electron';
 import type { Activity, RecentSession } from '../shared/types.js';
-import { paths } from './paths.js';
+import { hasFire, paths } from './paths.js';
 import { readState, saveState } from './store.js';
 import { loadKeys, saveKeys, type Keys } from './vault.js';
 
@@ -13,6 +13,9 @@ const OPT_IN_SERVERS = ['filesystem', 'context7'];
 /** The Store package's folder rules, which the agent and the user would otherwise only notice as missing files. */
 const STORE_NOTE = `# Running inside the Windows Store package
 Commands you run here share the package's private copy of AppData. New files or folders created directly under %APPDATA% or %LOCALAPPDATA% are only visible to HieriesCode, not to the user's own terminal or other programs. Everything else (the project, the home folder, other drives) is normal. If a task needs something new under AppData that other programs must see, tell the user and give them the command to run in their own terminal.`;
+
+const FIRE_NOTE = `# Exact calculations
+The fire tools run small programs in the Fire language, with no access to files or the network. When a task needs exact arithmetic, dates or a check over data you already have, prefer fire_run over working it out yourself. Read fire_guide first: Fire is not JavaScript or Python.`;
 
 type HostMessage =
   | { type: 'ready'; port: number }
@@ -85,7 +88,8 @@ export class Engine extends EventEmitter<EngineEvents> {
       child.postMessage({
         type: 'start', engineDir: paths.engineDir, webDir: paths.webDir,
         port: this.port || readState().port || 0, token: this.token, cwd: this.cwd,
-        keys: loadKeys(), mcp: { optIn: OPT_IN_SERVERS }, note: process.windowsStore ? STORE_NOTE : undefined,
+        keys: loadKeys(), note: [process.windowsStore && STORE_NOTE, hasFire() && FIRE_NOTE].filter(Boolean).join('\n\n'),
+        mcp: { optIn: OPT_IN_SERVERS, servers: hasFire() ? { fire: { command: paths.fire, args: ['mcp'] } } : {} },
       });
     });
   }

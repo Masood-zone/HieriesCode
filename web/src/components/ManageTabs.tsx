@@ -4,6 +4,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Loader2, Pencil, Plus, Terminal, Trash2, X } from 'lucide-react';
 import { api, type CommandRow, type HookRow, type ManageScope, type McpRow } from '../api';
+import { desktop } from '../platform';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const scopeLabel = (s: string) => (s === 'user' ? 'yours' : s);
@@ -196,7 +197,9 @@ export function McpTab({ sessionId }: { sessionId: string | null }) {
     <section>
       <Header title="MCP servers" newLabel="Add server" onNew={() => setEditing('new')}>
         MCP servers give HieriesCode extra tools (a database, a browser, an issue tracker). Each runs as a program on this computer and starts the first time a conversation needs it.
-        Changes apply to the next message. The built-in filesystem server lets it read and write the project folder; turn it off if you don’t want it.
+        Changes apply to the next message. {desktop
+          ? 'The built-in fire server runs small programs for exact calculations; they can’t reach your files or the network. The other built-in servers download a package from npm when they start, so they stay off until you turn them on.'
+          : 'The built-in filesystem server lets it read and write the project folder; turn it off if you don’t want it.'}
       </Header>
       {err && <p role="alert" className="mb-3 text-[13px] text-danger">{err}</p>}
       {data && editing && <McpEditor key={editing === 'new' ? 'new' : `${editing.scope}:${editing.name}`} row={editing === 'new' ? null : editing} files={data.files} sid={sid} onDone={() => { setEditing(null); load(); }} />}
