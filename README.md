@@ -205,6 +205,8 @@ What you get:
 
 Run `h-chat web` again in another folder and it opens the HieriesCode that is already running on that folder, instead of starting a second one. In the app, press `?` for the keyboard shortcuts; Ctrl/Cmd+K searches your sessions, and Settings can turn on a notification for when a reply finishes or needs approval while you're in another tab.
 
+**As a Windows app.** The same app in its own window, with a tray icon and notifications, is in [desktop/](desktop/README.md). It is not in the Microsoft Store yet.
+
 ## What it can do
 
 It reads, lists and searches files; creates, overwrites, appends to, edits and moves files; runs shell commands (PowerShell on Windows, bash elsewhere); fetches web pages and searches the web; and renders web pages in a browser to look at them (`render_page`: screenshots at 375, 768 and 1280px plus console errors, failed requests, sideways scrolling and an accessibility scan; it needs [Playwright](https://playwright.dev) in the project or installed globally, and says so when it isn't). Whether it asks first depends on the permission mode.

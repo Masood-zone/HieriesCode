@@ -7,6 +7,7 @@ import { isFinished, type AgentNode, type Item } from '../transcript';
 import { ForcesTree } from './Agents';
 import { changedFiles, filesRead, latestPlan, type ChangedFile } from '../changes';
 import { Diff } from './Diff';
+import { SideSlide } from './Motion';
 import { Markdown } from './Markdown';
 import { ModePill } from './ModePill';
 import { fmtTokens } from './blocks';
@@ -43,8 +44,7 @@ export function SidePanel(props: SidePanelProps) {
   const { tab, onTab, onClose, overlay, items } = props;
   const changes = useMemo(() => changedFiles(items), [items]);
   return (
-    <aside aria-label="Side panel"
-      className={`flex w-[400px] shrink-0 flex-col border-l border-border bg-bg ${overlay ? 'absolute inset-y-0 right-0 z-40 shadow-composer' : ''}`}>
+    <SideSlide className={`flex w-[400px] shrink-0 flex-col border-l border-border bg-bg ${overlay ? 'absolute inset-y-0 right-0 z-40 shadow-composer' : ''}`}>
       <div className="flex items-center border-b border-border px-3">
         <div role="tablist" aria-label="Panel" className="flex flex-1 gap-1">
           {TABS.map((t) => (
@@ -62,7 +62,7 @@ export function SidePanel(props: SidePanelProps) {
         {tab === 'plan' && <PlanTab items={items} todos={props.todos} />}
         {tab === 'files' && <FilesTab items={items} />}
       </div>
-    </aside>
+    </SideSlide>
   );
 }
 

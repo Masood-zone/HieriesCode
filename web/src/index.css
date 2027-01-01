@@ -39,7 +39,7 @@
 }
 
 /* Dark theme: the same palette at night. The .dark class lands on <html> from theme.ts (or the
-   inline script in index.html before first paint), and every token below re-points the Tailwind
+   theme-boot.js before first paint), and every token below re-points the Tailwind
    colour names, so components need no changes. Contrast targets match the light theme: muted and
    faint stay 4.5:1 or better on bg, sidebar and surface. */
 .dark {
@@ -76,11 +76,18 @@
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slide-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .animate-pop { animation: pop-in 140ms ease-out; transform-origin: bottom left; }
-.animate-pop-center { animation: pop-in 160ms ease-out; transform-origin: center; }
 .animate-fade { animation: fade-in 140ms ease-out; }
 .animate-slide-up { animation: slide-up 160ms ease-out; }
 
+/* The flame (Ember.tsx): a slow sway and a breathing core, not a blink. */
+@keyframes ember-sway { 0%, 100% { transform: scale(1) skewX(0deg); } 30% { transform: scale(0.97, 1.04) skewX(-2.5deg); } 65% { transform: scale(1.03, 0.95) skewX(2.5deg); } }
+@keyframes ember-core { 0%, 100% { opacity: 0.75; } 50% { opacity: 1; } }
+.ember path { transform-box: fill-box; transform-origin: 50% 100%; }
+.ember[data-lit] .ember-flame { animation: ember-sway 1.6s ease-in-out infinite; }
+.ember[data-lit] .ember-core { animation: ember-core 1.1s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
+  .ember[data-lit] path { animation: none !important; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 
@@ -92,6 +99,7 @@
     line-height: 1.55;
   }
   :focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; }
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--color-faint) 55%, transparent) transparent; }
   ::selection { background: var(--color-gold); color: var(--color-on-primary); }
   /* Code shows the characters typed: no => to ⇒ ligatures. */
   .font-mono, code, pre, kbd { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }

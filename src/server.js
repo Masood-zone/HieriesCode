@@ -30,11 +30,15 @@ import { HOME, USER_SETTINGS, projectDir } from './config.js';
 import { HOOK_EVENTS } from './hooks.js';
 import { listSessions, loadSession, findSession, listProjects, saveSession, renameSession, deleteSession } from './sessions.js';
 import { getProviders, pinnedContextWindow } from './providers.js';
+import { needsConsent, setOnlineGate } from './online.js';
+import { findLocal } from './localmodels.js';
+import { startSignIn } from './openrouter.js';
+import { eraseRecorded } from './erase.js';
 import { verifyKey, modelsFor, effortFields, requestsLastMinute, isAbort } from './api.js';
 import { supportsVision, IMAGES_DIR, imageMime, MAX_ATTACHMENT_BYTES } from './attachments.js';
 import { visionTarget } from './vision.js';
 import { inspectFile, attachmentBlock, nativePdf, uploadDir, UPLOADS_DIR, fmtBytes } from './files.js';
-import { loadCredentials, saveKey, removeKeys, maskKey, loginTarget, EXTRA_LOGINS } from './auth.js';
+import { fileKeyStore, maskKey, loginTarget, EXTRA_LOGINS } from './auth.js';
 import { fileSuggestions } from './suggest.js';
 import { MODES } from './permissions.js';
 import { listAgents, stopAgent, DEFAULTS as FORCE_DEFAULTS } from './forces.js';
@@ -88,8 +92,16 @@ function sameToken(given, token) {
 /**
  * Start the server. opts: { host = '127.0.0.1', port = 0 (any free port), cwd, token (random if
  * omitted), settings (default: the settings files for cwd), distDir (the built web app),
- * origins: [] extra allowed origins (the Vite dev server), log(message) }.
- * Resolves to { port, token, url, close() }; url opens the app with the token.
+ * origins: [] extra allowed origins (the Vite dev server), log(message),
+ * onActivity(sessions): called after a reply starts or ends and when a question opens or closes,
+ * with every open session as { id, title, cwd, running, waiting, outcome } (the desktop tray),
+ * updates (true): offer and run self-updates; false when the host updates the app itself,
+ * keyStore: { load(), save(env, key), remove(env) } (may be async) where API keys are kept,
+ * appendSystemPrompt: what the host wants every session to know,
+ * consent: { get(), set(yes) } (set may be async): ask before messages go to an online provider,
+ * eraseData(left): called after DELETE /api/data removed conversations, attachments and saved keys; without it that route is off,
+ * listOwnFolder (true): show cwd among the projects even without saved sessions }.
+ * Resolves to { port, token, url, close(), stopTurn(id) }; url opens the app with the token.
  */
 export async function startServer(opts = {}) {
   const host = opts.host ?? '127.0.0.1';
@@ -101,6 +113,10 @@ export async function startServer(opts = {}) {
   const settings = (dir = cwd) => opts.settings ?? loadSettings(dir);
   const REPLAY = Number(opts.replay) > 0 ? Number(opts.replay) : REPLAY_DEFAULT; // tests shrink it to exercise the resync path
   const extraOrigins = new Set(opts.origins ?? []);
+  const keyStore = opts.keyStore ?? fileKeyStore;
+  // opts.consent { get(), set(yes) }: the host asks before anything goes to an online provider (online.js).
+  if (opts.consent) setOnlineGate(() => !!opts.consent.get());
+  let signIn = null; // the OpenRouter sign-in under way, or how the last one ended
 
   /** id → { session, seq, events[], clients:Set, pending:Map, controller, running, queue } */
   const open = new Map();
@@ -145,8 +161,25 @@ export async function startServer(opts = {}) {
   const allowedHosts = () => new Set([...LOOPBACK].map((h) => `${h}:${port}`));
   const allowedOrigins = () => new Set([...[...LOOPBACK].map((h) => `http://${h}:${port}`), ...extraOrigins]);
 
+  // ── Activity (for a host that shows it outside the page) ──────────────────
+  let activityTimer = null;
+  const WAITING = { permission_request: 'approval', plan_request: 'plan', question_request: 'question' };
+  /** Report soon, once: an entry's state settles just after the event that announces it. */
+  function activity() {
+    if (!opts.onActivity || activityTimer) return;
+    activityTimer = setTimeout(() => {
+      activityTimer = null;
+      const list = [...open.values()].map((e) => ({
+        id: e.id, title: sessionTitle(e.session), cwd: e.session.cwd, running: e.running,
+        waiting: WAITING[[...e.pending.values()][0]?.request.type] ?? null, outcome: e.outcome ?? null,
+      }));
+      try { opts.onActivity(list); } catch (e) { log(`activity: ${e?.message ?? e}`); }
+    }, 0);
+  }
+
   // ── Sessions ──────────────────────────────────────────────────────────────
   function emitTo(entry, event) {
+    if (ACTIVITY_EVENTS.has(event?.type)) activity();
     const e = { ...plain(event), seq: ++entry.seq, at: Date.now() };
     let data;
     try { data = JSON.stringify(e); } catch { data = JSON.stringify({ type: 'notice', level: 'warn', text: `Could not send a ${event?.type} event`, seq: e.seq }); }
@@ -158,15 +191,15 @@ export async function startServer(opts = {}) {
   function summary(entry) {
     const s = entry.session;
     const p = s.provider;
-    const first = s.messages.find((m) => m.role === 'user');
     return {
       id: entry.id, cwd: s.cwd, cwdShort: shortPath(s.cwd), folder: path.basename(s.cwd), branch: gitBranch(s.cwd),
       empty: isEmptyFolder(s.cwd),
-      title: s.customTitle || (first ? titleOf(first.content) : null),
+      title: sessionTitle(s),
       model: s.modelSpec, mode: s.permissions.mode, running: entry.running,
       effort: s.effort ?? null, thinking: !!s.thinking, autoThinking: s.autoThinking !== false,
       effortLevels: effortLevelsFor(s.provider, s.model),
       provider: p ? { id: p.id, name: p.name, available: !!p.available } : null,
+      needsConsent: !!p?.available && needsConsent(p, s.model),
       pending: [...entry.pending.values()].map((x) => x.request),
       todos: s.todos ?? [],
       agents: listAgents(s),
@@ -197,7 +230,7 @@ export async function startServer(opts = {}) {
       where = path.resolve(found.cwd);
       saved = loadSession(found.cwd, found.id);
     }
-    const session = createSession({ cwd: where, settings: settings(where), model, permissions: { mode } });
+    const session = createSession({ cwd: where, settings: settings(where), model, permissions: { mode }, appendSystemPrompt: opts.appendSystemPrompt });
     if (saved) resumeInto(session, saved);
     const entry = { id: session.id, session, seq: 0, events: [], clients: new Set(), pending: new Map(), controller: null, running: false, turn: null };
     open.set(entry.id, entry);
@@ -322,11 +355,16 @@ export async function startServer(opts = {}) {
     return send(res, 201, { id, name, size: rec.size, mime: rec.mime, kind: rec.kind, info: rec.info, note: rec.note, pages: rec.pages ?? null });
   }
 
+  const mustHaveConsent = (s) => {
+    if (needsConsent(s.provider, s.model)) throw new HttpError(403, `Agree to send your messages to ${s.provider.name} first, or choose a model on this computer.`);
+  };
+
   function startTurn(entry, text, body = {}) {
     const { session } = entry;
     if (!session.provider?.available) {
-      throw new HttpError(400, `${session.provider?.name ?? 'The provider'} has no API key. Add one in Settings, or run "h-chat login".`);
+      throw new HttpError(400, `${session.provider?.name ?? 'The provider'} has no API key. Add one in Settings${opts.keyStore ? '' : ', or run "h-chat login"'}.`);
     }
+    mustHaveConsent(session);
     const raw = String(text ?? '');
     const att = attachments(session, body);
     const expanded = expandSlash(session, raw);
@@ -339,13 +377,14 @@ export async function startServer(opts = {}) {
     const controller = new AbortController();
     entry.controller = controller;
     entry.running = true;
+    entry.outcome = null;
     emitTo(entry, { type: 'turn_start', text: raw, notes, expanded: expanded?.kind ?? null });
     const io = { emit: (e) => { if (entry.controller === controller) emitTo(entry, e); }, request: requester(entry, controller.signal) };
     const turn = runTurn(session, input, io, controller.signal);
     entry.turn = turn;
     turn.then(
-      (stats) => { if (entry.controller === controller) emitTo(entry, { type: 'turn_end', stats: turnStats(stats) }); },
-      (err) => { if (entry.controller === controller) emitTo(entry, { type: 'turn_error', message: String(err?.message ?? err).slice(0, 800) }); },
+      (stats) => { if (entry.controller !== controller) return; entry.outcome = controller.signal.aborted ? 'stopped' : 'done'; emitTo(entry, { type: 'turn_end', stats: turnStats(stats) }); },
+      (err) => { if (entry.controller !== controller) return; entry.outcome = controller.signal.aborted ? 'stopped' : 'error'; emitTo(entry, { type: 'turn_error', message: String(err?.message ?? err).slice(0, 800) }); },
     ).finally(() => {
       if (entry.controller !== controller) return; // abandoned: a newer state owns the entry
       entry.controller = null;
@@ -362,6 +401,7 @@ export async function startServer(opts = {}) {
       entry.controller = null;
       entry.running = false;
       entry.turn = null;
+      entry.outcome = 'stopped';
       abandonTurn(entry.session);
       emitTo(entry, { type: 'turn_end', stats: { interrupted: true, abandoned: true } });
     }
@@ -386,6 +426,7 @@ export async function startServer(opts = {}) {
   async function compactNow(entry, instructions) {
     if (entry.running || entry.busy) throw new HttpError(409, 'Wait for the reply to finish first.');
     if (entry.session.messages.length < 3) throw new HttpError(400, 'Nothing to compact yet.');
+    mustHaveConsent(entry.session);
     entry.busy = 'compacting';
     emitTo(entry, { type: 'busy', what: 'compacting' });
     try {
@@ -446,7 +487,7 @@ export async function startServer(opts = {}) {
 
   // ── Providers and keys ────────────────────────────────────────────────────
   function providerList() {
-    const saved = loadCredentials();
+    const saved = keyStore.load();
     const rows = [...Object.values(getProviders(settings())), ...Object.values(EXTRA_LOGINS)];
     return rows.map((p) => {
       const key = p.keyEnv ? process.env[p.keyEnv] : null;
@@ -472,17 +513,17 @@ export async function startServer(opts = {}) {
         throw new HttpError(502, `Could not check the key with ${target.name}: ${String(e?.message ?? e).replaceAll(key, maskKey(key))}`);
       }
     }
-    saveKey(target.keyEnv, key);
+    await keyStore.save(target.keyEnv, key);
     process.env[target.keyEnv] = key;
     refreshProviders();
     return { id: target.id, name: target.name, hasKey: true, maskedKey: maskKey(key), saved: true };
   }
 
-  function deleteKey(id) {
+  async function deleteKey(id) {
     const target = loginTarget(id, getProviders(settings()));
     if (!target) throw new HttpError(404, `Unknown provider "${id}".`);
-    const saved = loadCredentials()[target.keyEnv];
-    const removed = removeKeys(target.keyEnv);
+    const saved = keyStore.load()[target.keyEnv];
+    const removed = await keyStore.remove(target.keyEnv);
     if (saved && process.env[target.keyEnv] === saved) delete process.env[target.keyEnv];
     refreshProviders();
     const left = process.env[target.keyEnv];
@@ -557,6 +598,7 @@ export async function startServer(opts = {}) {
           interrupt(live, true);
           for (const c of live.clients) c.end();
           open.delete(live.id);
+          activity();
         }
         // Files uploaded for this conversation go with it.
         let messages = live?.session.messages ?? [];
@@ -636,6 +678,7 @@ export async function startServer(opts = {}) {
         const q = String(body?.question ?? '').trim();
         if (!q) throw new HttpError(400, 'Ask a question.');
         if (!entry.session.provider?.available) throw new HttpError(400, `${entry.session.provider?.name ?? 'The provider'} has no API key.`);
+        mustHaveConsent(entry.session);
         return send(res, 202, { id: aside(entry, q.slice(0, 4000)) });
       }
       if (action === 'compact' && m === 'POST') {
@@ -655,6 +698,8 @@ export async function startServer(opts = {}) {
         emitTo(entry, { type: 'rewound', label: turn.label, turns: r.turns, files, moved: r.moved.length, skipped: r.skipped });
         return send(res, 200, { files, deleted: r.deleted.map(rel), skipped: r.skipped, turns: r.turns });
       }
+      // (Checked first: an edit rewinds files, then sends the new text.)
+      if (action === 'edit' && m === 'POST') mustHaveConsent(entry.session);
       // Edit a user message (screen 21): the conversation rewinds to just before it, the files its
       // turn and later turns changed go back, and the caller then sends the edited text as a new
       // prompt. body: { index (the message's position among the shown user messages), text (the
@@ -710,6 +755,7 @@ export async function startServer(opts = {}) {
         interrupt(entry, true);
         for (const c of entry.clients) c.end();
         open.delete(entry.id);
+        activity();
         return send(res, 200, { ok: true });
       }
       throw new HttpError(404, 'Not found.');
@@ -800,6 +846,11 @@ export async function startServer(opts = {}) {
       });
     }
 
+    if (parts[0] === 'update' && opts.updates === false) {
+      if (m === 'GET') return send(res, 200, { available: null, ...updateInfo() });
+      throw new HttpError(403, 'This app is updated by the store it came from.');
+    }
+
     if (m === 'GET' && parts[0] === 'update') {
       if (url.searchParams.get('check') === '0') return send(res, 200, { available: null, ...updateInfo() }); // cheap poll while restarting
       const available = await Promise.race([checkForUpdate(installRoot, path.join(HOME, 'update-check.json')), new Promise((r) => setTimeout(() => r(null), 20_000))]);
@@ -820,7 +871,8 @@ export async function startServer(opts = {}) {
       const here = { cwd, name: path.basename(cwd), updated: null, sessions: listSessions(cwd).length };
       const rest = listProjects().filter((p) => path.resolve(p.cwd) !== cwd && fs.existsSync(p.cwd));
       const recent = listProjects().find((p) => path.resolve(p.cwd) === cwd);
-      return send(res, 200, { projects: [{ ...here, updated: recent?.updated ?? null }, ...rest].slice(0, 12).map((p) => ({ ...p, cwdShort: shortPath(p.cwd) })) });
+      const own = opts.listOwnFolder === false && !recent ? [] : [{ ...here, updated: recent?.updated ?? null }];
+      return send(res, 200, { projects: [...own, ...rest].slice(0, 12).map((p) => ({ ...p, cwdShort: shortPath(p.cwd) })) });
     }
 
     if (m === 'GET' && parts[0] === 'models') {
@@ -830,7 +882,7 @@ export async function startServer(opts = {}) {
       const groups = Object.values(providers).filter((p) => p.available).map((p) => ({
         id: p.id, name: p.name, local: !!p.local,
         models: [...new Set([...(p.models ?? []), ...(p.defaultModel ? [p.defaultModel] : [])])].map((mid) => modelRow(p, mid)),
-      })).filter((g) => g.models.length || g.local);
+      }));
       return send(res, 200, { current: s?.modelSpec ?? null, groups });
     }
 
@@ -885,6 +937,47 @@ export async function startServer(opts = {}) {
       });
     }
 
+    if (parts[0] === 'consent' && parts.length === 1 && opts.consent) {
+      if (m === 'PUT') {
+        if (typeof body?.online !== 'boolean') throw new HttpError(400, 'Send { online: true } or { online: false }.');
+        await opts.consent.set(body.online);
+      }
+      if (m === 'PUT' || m === 'GET') return send(res, 200, { online: !!opts.consent.get() });
+    }
+
+    if (m === 'GET' && parts[0] === 'local-models' && parts.length === 1) return send(res, 200, { apps: await findLocal(getProviders(settings())) });
+
+    // Sign in with OpenRouter: POST starts it (the page opens the address in the browser), GET says how it went.
+    if (parts[0] === 'openrouter-sign-in' && parts.length === 1) {
+      if (m === 'POST') {
+        signIn?.cancel?.();
+        const flow = await startSignIn(getProviders(settings()).openrouter.baseUrl);
+        const mine = signIn = { state: 'waiting', cancel: flow.cancel };
+        flow.key.then((key) => putKey('openrouter', key)).then(
+          () => { if (signIn === mine) signIn = { state: 'done' }; },
+          (e) => { if (signIn === mine) signIn = { state: 'failed', error: String(e?.message ?? e) }; });
+        return send(res, 201, { url: flow.url });
+      }
+      if (m === 'GET') return send(res, 200, { state: signIn?.state ?? 'none', error: signIn?.error ?? null });
+      if (m === 'DELETE') { signIn?.cancel?.(); signIn = null; return send(res, 200, { ok: true }); }
+    }
+
+    // Delete what HieriesCode recorded, and every saved key. Only for a host that offers it.
+    if (m === 'DELETE' && parts[0] === 'data' && parts.length === 1 && opts.eraseData) {
+      if ([...open.values()].some((e) => e.running || e.busy)) throw new HttpError(409, 'A reply is still running. Stop it first.');
+      for (const e of open.values()) { e.aside?.abort(); for (const c of e.clients) c.end(); }
+      open.clear();
+      uploads.clear();
+      activity();
+      const keys = keyStore.load();
+      for (const name of Object.keys(keys)) { await keyStore.remove(name); if (process.env[name] === keys[name]) delete process.env[name]; }
+      refreshProviders();
+      await opts.consent?.set(false);
+      const left = eraseRecorded();
+      await opts.eraseData(left);
+      return send(res, 200, { ok: true, left });
+    }
+
     if (parts[0] === 'providers') {
       if (parts.length === 1 && m === 'GET') return send(res, 200, { providers: providerList() });
       if (parts.length === 3 && parts[2] === 'models' && m === 'GET') {
@@ -895,7 +988,7 @@ export async function startServer(opts = {}) {
         return send(res, 200, { models: list.slice(0, 2000).map((x) => modelRow(p, x.id, x)) });
       }
       if (parts.length === 3 && parts[2] === 'key' && m === 'PUT') return send(res, 200, await putKey(parts[1], body?.key));
-      if (parts.length === 3 && parts[2] === 'key' && m === 'DELETE') return send(res, 200, deleteKey(parts[1]));
+      if (parts.length === 3 && parts[2] === 'key' && m === 'DELETE') return send(res, 200, await deleteKey(parts[1]));
     }
 
     throw new HttpError(404, 'Not found.');
@@ -953,7 +1046,7 @@ export async function startServer(opts = {}) {
       ...SECURITY_HEADERS,
       'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream',
       'Content-Length': st.size,
-      'Cache-Control': isHtml ? 'no-store' : 'public, max-age=31536000, immutable',
+      'Cache-Control': isHtml ? 'no-store' : rel.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', // only built assets carry a hash in their name
       ...(isHtml ? { 'Content-Security-Policy': PAGE_CSP } : {}),
     });
     if (req.method === 'HEAD') return res.end();
@@ -1001,8 +1094,11 @@ export async function startServer(opts = {}) {
   port = server.address().port;
 
   const close = () => new Promise((resolve) => {
+    signIn?.cancel?.();
+    if (opts.consent) setOnlineGate(null);
     stopRateWatch();
     clearTimeout(restartTimer);
+    clearTimeout(activityTimer);
     for (const t of rateTimers.values()) clearTimeout(t);
     for (const entry of open.values()) {
       entry.controller?.abort();
@@ -1013,7 +1109,10 @@ export async function startServer(opts = {}) {
     server.closeAllConnections?.();
   });
 
-  return { port, token, url: `http://127.0.0.1:${port}/#token=${token}`, close, server };
+  /** Stop the reply running in a session, as the page's stop button does. False when none runs. */
+  const stopTurn = (id) => { const entry = open.get(String(id ?? '')); return entry ? interrupt(entry, false) : false; };
+
+  return { port, token, url: `http://127.0.0.1:${port}/#token=${token}`, close, stopTurn, server };
 }
 
 function send(res, status, data) {
@@ -1071,6 +1170,15 @@ export function gitBranch(cwd) {
     } catch { /* not here */ }
     if (path.dirname(dir) === dir) return null;
   }
+}
+
+/** Events after which the host's view of the sessions (opts.onActivity) is out of date. */
+const ACTIVITY_EVENTS = new Set(['turn_start', 'turn_end', 'turn_error', 'permission_request', 'plan_request', 'question_request', 'request_closed', 'title']);
+
+/** The name the user gave a session, else its first message; null before that. */
+function sessionTitle(s) {
+  const first = s.messages.find((m) => m.role === 'user');
+  return s.customTitle || (first ? titleOf(first.content) : null);
 }
 
 /** A session title: the first thing the user asked, on one line (as sessions.js saves it). */

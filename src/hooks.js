@@ -13,6 +13,7 @@
 //   exit 2  → block: the prompt or tool call is refused and stderr is shown to the model/user.
 //   other   → the hook failed; a warning is shown and the action goes ahead.
 import { spawn } from 'node:child_process';
+import { commandEnv } from './auth.js';
 
 export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'];
 
@@ -25,7 +26,7 @@ function matches(matcher, names) {
 
 function runOne(command, input, cwd, timeoutMs) {
   return new Promise((resolve) => {
-    const child = spawn(command, { cwd, shell: true, windowsHide: true, env: { ...process.env, HIERIES_PROJECT_DIR: cwd } });
+    const child = spawn(command, { cwd, shell: true, windowsHide: true, env: { ...commandEnv(), HIERIES_PROJECT_DIR: cwd } });
     let stdout = '', stderr = '';
     child.stdout.on('data', (d) => { if (stdout.length < 50_000) stdout += d; });
     child.stderr.on('data', (d) => { if (stderr.length < 50_000) stderr += d; });

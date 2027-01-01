@@ -83,3 +83,26 @@ test('a server that dies on startup is omitted and never throws', async () => {
   assert.match(await mcpCall(session, 'mcp__dead__x', {}), /^Error:/);
   stopMcp(session);
 });
+
+test('a host can add servers and make bundled ones opt-in', async () => {
+  const { setHostMcp, bundledOff } = await import('../src/mcp.js');
+  const was = process.env.HIERIES_BUNDLED_MCP;
+  delete process.env.HIERIES_BUNDLED_MCP;
+  setHostMcp({ servers: { fire: { command: 'C:/app/fire.exe', args: ['mcp'] } }, optIn: ['filesystem', 'context7'] });
+  try {
+    assert.deepEqual([...loadMcpConfigs(project, {}).keys()].filter((n) => ['fire', 'filesystem', 'context7'].includes(n)), ['fire']);
+    assert.ok(loadMcpConfigs(project, { mcp: { enabled: ['context7'] } }).has('context7'));
+    assert.equal(bundledOff('context7', { mcp: { enabled: ['context7'], disabled: ['context7'] } }), true, 'switching off wins');
+    assert.ok(!loadMcpConfigs(project, { mcp: { disabled: ['fire'] } }).has('fire'));
+  } finally { setHostMcp(); if (was !== undefined) process.env.HIERIES_BUNDLED_MCP = was; }
+});
+
+test('stored keys can be kept away from the programs the agent starts', async () => {
+  const { commandEnv, hideFromCommands } = await import('../src/auth.js');
+  assert.equal(commandEnv(), process.env, 'unchanged unless a host asks');
+  process.env.HC_HIDDEN_KEY = 'secret';
+  hideFromCommands(['HC_HIDDEN_KEY']);
+  assert.equal(commandEnv().HC_HIDDEN_KEY, undefined);
+  assert.equal(commandEnv().PATH ?? commandEnv().Path, process.env.PATH);
+  delete process.env.HC_HIDDEN_KEY;
+});

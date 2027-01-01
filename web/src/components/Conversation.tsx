@@ -8,6 +8,7 @@ import { QuestionCard } from './QuestionCard';
 import { AnswerBlock, RewoundRow, SkillLoadedRow, CommandsRow, CompactedDivider, ExploreRow, NoticeRow, TasksCard, ThinkingRow, TurnFooter, UserBlock } from './blocks';
 import { MessageEdit } from './MessageEdit';
 import { AgentsProvider, ToolOrAgent } from './Agents';
+import { MotionRoot, Rise } from './Motion';
 
 /** The latest task list written during a turn, if any. */
 function turnTodos(turn: Turn): Todo[] | null {
@@ -22,7 +23,7 @@ function turnTodos(turn: Turn): Todo[] | null {
 export interface Editing { index: number; text: string }
 
 export function Conversation({ items, running, empty, sessionId = null, pendingIds = [], agents = {}, agentOrder = [],
-  editing = null, editBusy = false, onEditStart, onEditCancel, onEditSend, onQuote }: {
+  editing = null, editBusy = false, onEditStart, onEditCancel, onEditSend, onQuote, onReport }: {
   items: Item[]; running: boolean; empty: React.ReactNode; sessionId?: string | null; pendingIds?: string[];
   /** Cavalry and Infantry: drawn as cards in place of the tool call that sent them. */
   agents?: Record<string, AgentNode>; agentOrder?: string[];
@@ -33,6 +34,8 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
   onEditSend?: (text: string) => void;
   /** Quote selected prose from an answer into the composer (screen 25). */
   onQuote?: (text: string) => void;
+  /** Report a reply. Offered on the last answer of each finished turn. */
+  onReport?: (text: string) => void;
 }) {
   const turns = groupTurns(items);
   // Very long chats: render only the newest turns, and reveal earlier ones on demand, so the DOM
@@ -83,7 +86,7 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
   const editTurn = editing ? shownUserIndex.indexOf(editing.index) : -1;
 
   return (
-    <AgentsProvider value={{ agents, order: agentOrder, sessionId }}>
+    <MotionRoot><AgentsProvider value={{ agents, order: agentOrder, sessionId }}>
     <div className="relative flex min-h-0 flex-1 flex-col">
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto"
       onScroll={(e) => {
@@ -106,8 +109,9 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
           const ui = shownUserIndex[i];
           const isEditing = editing !== null && ui === editing.index && turn.user;
           const dimmed = editTurn !== -1 && i > editTurn;
+          const lastAnswer = live ? undefined : turn.blocks.findLast((b) => b.kind === 'item' && b.item.kind === 'assistant')?.key;
           return (
-            <article key={turn.key} className={`flex flex-col gap-3 ${dimmed ? 'pointer-events-none opacity-40 select-none' : ''}`}>
+            <article key={turn.key} className={dimmed ? 'pointer-events-none opacity-40 select-none' : undefined}><Rise still={!live} className="flex flex-col gap-3">
               {todos && live && <TasksCard todos={todos} live />}
               {turn.user && !isEditing && (
                 <UserBlock item={turn.user} onEdit={onEditStart && !editing ? () => onEditStart(ui, turn.user!.text) : undefined} />
@@ -123,7 +127,7 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
                 switch (it.kind) {
                   case 'thinking': return <ThinkingRow key={b.key} item={it} />;
                   case 'tool': return <ToolOrAgent key={b.key} tool={it} awaiting={it.key === waitingOn} />;
-                  case 'assistant': return <AnswerBlock key={b.key} item={it} onQuote={onQuote} />;
+                  case 'assistant': return <AnswerBlock key={b.key} item={it} onQuote={onQuote} onReport={b.key === lastAnswer ? onReport : undefined} />;
                   case 'notice': return <NoticeRow key={b.key} item={it} />;
                   case 'compacted': return <CompactedDivider key={b.key} item={it} />;
                   case 'rewound': return <RewoundRow key={b.key} item={it} />;
@@ -133,7 +137,7 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
                   default: return null;
                 }
               })}
-            </article>
+            </Rise></article>
           );
         })}
       </div>
@@ -154,6 +158,6 @@ export function Conversation({ items, running, empty, sessionId = null, pendingI
       </div>
     )}
     </div>
-    </AgentsProvider>
+    </AgentsProvider></MotionRoot>
   );
 }

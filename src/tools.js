@@ -10,6 +10,7 @@ import { decide, READ_TOOLS, WRITE_TOOLS, planModeBlock, explainCommand } from '
 import { HOME } from './config.js';
 import { recordBefore, recordAfter, recordMove } from './checkpoint.js';
 import { claimBlock } from './claims.js';
+import { commandEnv } from './auth.js';
 import { IMAGES_DIR } from './attachments.js';
 import { renderPage, reportText, DEFAULT_WIDTHS, NOT_AVAILABLE } from './renderpage.js';
 
@@ -1081,7 +1082,7 @@ function runShell(command, cwd, signal) {
     const [cmd, args] = isWin
       ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${command}`]]
       : ['bash', ['-lc', command]];
-    const child = spawn(cmd, args, { cwd, windowsHide: true, env: process.env });
+    const child = spawn(cmd, args, { cwd, windowsHide: true, env: commandEnv() });
     let output = '';
     const add = (d) => { if (output.length < MAX_OUTPUT * 2) output += d.toString(); };
     child.stdout.on('data', add);

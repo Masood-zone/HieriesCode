@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Folder } from 'lucide-react';
 import { api, type Project } from '../api';
 import { CHANGELOG, hasUnseenRelease } from '../changelog';
+import { platform } from '../platform';
 import { LogoMark } from './Logo';
 import { OpenFolder } from './Sidebar';
 
@@ -68,7 +69,7 @@ export function Home({ folder, cwd, composer, onSuggest, onProject, onOpenChange
           <section className="mt-12 w-full" aria-label="Recent projects">
             <div className="mb-2 flex items-center justify-between px-1">
               <h2 className="text-[13px] font-medium text-muted">Recent projects</h2>
-              <button type="button" onClick={() => setOpening(!opening)} className="text-[13px] font-medium text-gold-text">Open another folder…</button>
+              <button type="button" onClick={() => { if (platform.pickFolder) void platform.pickFolder().then((dir) => { if (dir) onProject(dir); }); else setOpening(!opening); }} className="text-[13px] font-medium text-gold-text">Open another folder…</button>
             </div>
             {opening && <div className="mb-2"><OpenFolder compact={false} onOpen={onProject} /></div>}
             <ul className="overflow-hidden rounded-card border border-border bg-surface">

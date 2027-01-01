@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Hourglass, Loader2 } from 'lucide-react';
+import { Hourglass } from 'lucide-react';
 import type { Activity } from '../transcript';
+import { Ember } from './Ember';
 import { fmtDuration, fmtTokens } from './blocks';
 
 const TOOL_VERBS: Record<string, string> = {
@@ -42,7 +43,7 @@ export function StatusStrip({ activity, turnStart, outChars, skew, waiting = nul
     <div className="flex items-center gap-2 px-2 pb-2 text-[13px]">
       {/* Announce what it is doing, not the timer ticking every second. */}
       <span role="status" className="sr-only">{label}</span>
-      {waiting ? <Hourglass size={14} className="text-gold-text" aria-hidden /> : <Loader2 size={14} className="animate-spin text-gold" aria-hidden />}
+      {waiting ? <Hourglass size={14} className="text-gold-text" aria-hidden /> : <Ember size={15} lit className="text-gold" />}
       <span className="font-medium text-text" aria-hidden>{label}</span>
       {detail && <span className="truncate font-mono text-[12px] text-muted">{detail}</span>}
       <span className="shrink-0 text-muted">{fmtDuration(elapsed)}{outChars > 0 ? ` · ${fmtTokens(Math.round(outChars / 4))} tokens` : ''}</span>

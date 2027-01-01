@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { Clock, FolderOpen, KeyRound, WifiOff, X } from 'lucide-react';
 import { api } from '../api';
+import { desktop } from '../platform';
 
 /** Rate limited or a failed request: "retrying in 7s" with a draining bar (10b). */
 export function RetryBanner({ until, reason, provider, skew }: { until: number; reason: string; provider: string | null; skew: number }) {
@@ -29,8 +30,18 @@ export function DisconnectedBanner({ closed, onRetry }: { closed: boolean; onRet
   return (
     <div role="alert" className="mb-2 flex items-center gap-3 rounded-card border border-danger/30 bg-danger-tint px-4 py-3 text-[14px] text-danger">
       <WifiOff size={17} className="shrink-0" />
-      <span className="flex-1">{closed ? 'h-chat web stopped or restarted. Start it again and open the new link it prints.' : 'Lost connection to h-chat web on this computer. Reconnecting…'}</span>
+      <span className="flex-1">{desktop ? 'HieriesCode’s engine stopped. Restarting it…' : closed ? 'h-chat web stopped or restarted. Start it again and open the new link it prints.' : 'Lost connection to h-chat web on this computer. Reconnecting…'}</span>
       {!closed && <button type="button" onClick={onRetry} className="rounded-control border border-border bg-surface px-3 py-1.5 font-medium text-text">Retry</button>}
+    </div>
+  );
+}
+
+/** Desktop, after "Not now": nothing answers yet. */
+export function NoModelBanner({ onChoose }: { onChoose: () => void }) {
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-3 rounded-card border border-gold/50 bg-gold-tint px-4 py-3 text-[14px] text-gold-text">
+      <span className="min-w-0 flex-1">Choose a model to start: one on this computer, or an online provider.</span>
+      <button type="button" onClick={onChoose} className="rounded-control bg-primary px-3 py-1.5 font-medium text-on-primary">Choose a model</button>
     </div>
   );
 }

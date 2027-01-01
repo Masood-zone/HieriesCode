@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Ember } from './Ember';
 import { GitBranch, PanelRight } from 'lucide-react';
 
 /** Shown under the top bar in Plan mode (screen 05). */
@@ -16,7 +17,7 @@ export function PlanBanner() {
 export function UltraBanner() {
   return (
     <div role="status" className="banner-fade flex shrink-0 items-center justify-center gap-2 border-b border-danger/20 bg-danger-tint px-6 py-2 text-[13px] text-danger">
-      <span className="h-2 w-2 rounded-full bg-danger" />
+      <Ember size={14} />
       UltraCode: nothing asks for approval. HieriesCode can run any command and change files outside this project.
     </div>
   );

@@ -2,7 +2,7 @@
 // commands, the tasks card, the turn footer and the compaction divider.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Brain, Check, ChevronDown, ChevronRight, CircleAlert, Copy, FileSearch, FilePen, FilePlus, FolderInput,
+  Brain, Check, Flag, ChevronDown, ChevronRight, CircleAlert, Copy, FileSearch, FilePen, FilePlus, FolderInput,
   Globe, Hourglass, MonitorSmartphone, Layers, Quote, RotateCcw, Sparkles, ListChecks, Loader2, Pencil, Puzzle, Search, SquareTerminal, Bot, Wrench, X, FlaskConical, Info, TriangleAlert, OctagonX,
 } from 'lucide-react';
 import type { Todo } from '../api';
@@ -362,7 +362,7 @@ export function TasksCard({ todos, live }: { todos: Todo[]; live: boolean }) {
 }
 
 // ── Answer, footer, divider, notices ───────────────────────────────────────
-export function AnswerBlock({ item, onQuote }: { item: Extract<Item, { kind: 'assistant' }>; onQuote?: (text: string) => void }) {
+export function AnswerBlock({ item, onQuote, onReport }: { item: Extract<Item, { kind: 'assistant' }>; onQuote?: (text: string) => void; /** Report something the AI wrote (desktop). */ onReport?: (text: string) => void }) {
   // Screen 25: selecting prose in an answer raises a small toolbar — Copy, or Quote into the composer.
   const wrap = useRef<HTMLDivElement>(null);
   const [sel, setSel] = useState<{ text: string; x: number; y: number } | null>(null);
@@ -405,6 +405,9 @@ export function AnswerBlock({ item, onQuote }: { item: Extract<Item, { kind: 'as
       )}
       <Markdown text={item.text} />
       {item.streaming && <span className="ml-0.5 inline-block h-4 w-[3px] translate-y-0.5 animate-pulse rounded-full bg-gold" aria-hidden />}
+      {onReport && !item.streaming && (
+        <button type="button" onClick={() => onReport(item.text)} title="Report this reply" className="mt-1 inline-flex items-center gap-1.5 rounded-control py-0.5 pr-2 text-[12px] leading-normal text-faint hover:text-text"><Flag size={12} />Report</button>
+      )}
     </div>
   );
 }

@@ -1,0 +1,45 @@
+# HieriesCode for Windows. The Store package identity comes from Partner Center > Product identity;
+# it is public information. The Store signs the package, so no certificate is configured here.
+appId: com.hieriestech.hieriescode
+productName: HieriesCode
+copyright: Copyright © Gree Software Company
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+# The engine stays outside the asar: outside programs run the scripts in skills/, and sharp is native.
+extraResources:
+  - from: build/engine/${arch}
+    to: engine
+    filter: ["**/*"]
+  # On its own: electron-builder leaves a top-level node_modules out of the entry above.
+  - from: build/engine/${arch}/node_modules
+    to: engine/node_modules
+    filter: ["**/*"]
+  - from: build/fire/${arch}
+    to: fire
+    filter: ["**/*"]
+afterPack: scripts/check-package.cjs
+win:
+  executableName: HieriesCode
+appx:
+  artifactName: HieriesCode-${version}-${arch}.${ext}
+  applicationId: HieriesCode
+  identityName: GreeSoftwareCompany.HieriesCodeAI
+  publisher: CN=6CFD1D22-6757-42D3-ADFF-3AB706853605
+  publisherDisplayName: Gree Software Company
+  displayName: HieriesCode AI
+  backgroundColor: "#14213D"
+  languages: [en-US]
+  minVersion: 10.0.17763.0
+  maxVersionTested: 10.0.26100.0
+
+# The backup for the website. Without a code-signing certificate Windows shows an "unknown publisher" warning.
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  artifactName: HieriesCode-Setup-${version}-${arch}.${ext}

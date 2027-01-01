@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Archive, Check, ChevronDown, ChevronRight, ChevronsUpDown, FolderOpen, FolderPlus, History, MessageSquare, Monitor, Moon, MoreHorizontal, Pencil, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings as SettingsIcon, Sun, Trash2, X } from 'lucide-react';
 import { api, type Project, type SavedSession } from '../api';
+import { platform } from '../platform';
 import { getTheme, onThemeChange, setTheme, type Theme } from '../theme';
 import { DRAFTS_EVENT, draftSessions, type Draft } from '../drafts';
 import { LogoMark, Wordmark } from './Logo';
@@ -328,9 +329,10 @@ function ProjectPicker({ cwd, name, onProject }: { cwd: string | null; name: str
   );
 }
 
-/** "Open another folder…": the web app has no folder picker, so it takes a path (platform.pickFolder later). */
+/** "Open another folder…": the desktop app's folder picker; the browser has none, so it takes a path. */
 export function OpenFolder({ onOpen, compact = true }: { onOpen: (cwd: string) => void; compact?: boolean }) {
-  const [editing, setEditing] = useState(!compact);
+  const pick = platform.pickFolder;
+  const [editing, setEditing] = useState(!compact && !pick);
   const [path, setPath] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -346,7 +348,7 @@ export function OpenFolder({ onOpen, compact = true }: { onOpen: (cwd: string) =
   };
   if (!editing) {
     return (
-      <button type="button" onClick={() => setEditing(true)} className="mt-1 flex w-full items-center gap-2 border-t border-border px-2.5 pt-2.5 pb-1.5 text-[13px] font-medium text-gold-text">
+      <button type="button" onClick={() => { if (pick) void pick().then((dir) => { if (dir) onOpen(dir); }); else setEditing(true); }} className="mt-1 flex w-full items-center gap-2 border-t border-border px-2.5 pt-2.5 pb-1.5 text-[13px] font-medium text-gold-text">
         <FolderPlus size={14} />Open another folder…
       </button>
     );
@@ -369,7 +371,7 @@ export function Rail({ onNew, onSessions, onSettings, settingsOpen, onExpand }: 
   const btn = 'flex h-10 w-10 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-text';
   return (
     <nav aria-label="App" className="flex w-14 shrink-0 flex-col items-center gap-2 border-r border-border bg-sidebar py-4">
-      <LogoMark size={28} title="HieriesCode" />
+      {platform.kind === 'web' && <LogoMark size={28} title="HieriesCode" />}
       {onExpand && <button type="button" onClick={onExpand} aria-label="Show sidebar" title={`Show sidebar (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}B)`} className={`${btn} mt-1`}><PanelLeftOpen size={18} /></button>}
       <button type="button" onClick={onNew} aria-label="New session" title="New session" className={`${btn} mt-3 bg-gold-tint text-text`}><Plus size={18} /></button>
       <button type="button" onClick={onSessions} aria-label="Sessions" title="Sessions" className={btn}><MessageSquare size={18} /></button>

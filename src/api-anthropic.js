@@ -205,9 +205,10 @@ export async function streamAnthropic({ provider, keys, model, messages, tools, 
     signal?.addEventListener('abort', onUser, { once: true });
     const progress = { gotFirst: false, content: '' };
     const t0 = Date.now();
+    let arrived = () => {};
     try {
       if (limited) {
-        await acquire(provider, keyList[0], {
+        arrived = await acquire(provider, keyList[0], {
           priority: rate.priority, agentId: rate.agentId, signal,
           onWait: (s) => { on.onRateWait?.(s); on.onRetry?.(s, `waiting for the rate limit (${provider.rpm} req/min)`); },
         });
@@ -215,6 +216,7 @@ export async function streamAnthropic({ provider, keys, model, messages, tools, 
       touch();
       const client = await clientFor(provider, keyList[0], { maxRetries: limited ? 0 : maxRetries, timeout: 60 * 60_000 });
       const stream = client.beta.messages.stream({ ...body, ...(betas.length ? { betas } : {}) }, { signal: inner.signal });
+      stream.once('connect', arrived); // the response has started, so the provider has counted the request
       const r = await consume(stream, { on, touch, progress });
       const ms = Date.now() - t0;
       const genMs = r.firstAt ? Date.now() - r.firstAt : 0;
@@ -230,6 +232,7 @@ export async function streamAnthropic({ provider, keys, model, messages, tools, 
         },
       };
     } catch (err) {
+      arrived(); // failed before the response started
       if (signal?.aborted) { const e = abortError(); e.partial = progress.content; throw e; }
       if (err.fatal) throw err;
       const stalled = idleFired;

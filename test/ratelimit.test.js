@@ -124,6 +124,29 @@ test('a waiting main-session request goes before Infantry that queued earlier', 
   assert.deepEqual(order, ['main', 'infantry']);
 });
 
+test('a slot is counted from when the request arrived, not from when it was granted', async () => {
+  rl._reset();
+  const provider = { id: 'p', rpm: 1, apiKey: 'key-arrival' };
+  const arrived = await rl.acquire(provider, 'key-arrival');
+  await new Promise((r) => setTimeout(r, 400)); // a cold connection
+  const arrivedAt = Date.now();
+  arrived();
+  await rl.acquire(provider, 'key-arrival');
+  const gap = Date.now() - arrivedAt;
+  assert.ok(gap >= WINDOW, `the next request could only go a full window after the arrival, went after ${gap} ms`);
+  assert.ok(gap < WINDOW + 1000, `reporting the arrival frees the slot on time, took ${gap} ms`);
+});
+
+test('a slot whose request is never reported still frees, a little later', async () => {
+  rl._reset();
+  const provider = { id: 'p', rpm: 1, apiKey: 'key-silent' };
+  const t0 = Date.now();
+  await rl.acquire(provider, 'key-silent');
+  await rl.acquire(provider, 'key-silent');
+  const gap = Date.now() - t0;
+  assert.ok(gap >= WINDOW + 2000 && gap < WINDOW + 4000, `took ${gap} ms`);
+});
+
 test('two processes share one limit through the ledger file', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hieries-rate-x-'));
   const child = path.join(here, 'fixtures', 'rate-child.mjs');

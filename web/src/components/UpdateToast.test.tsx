@@ -6,7 +6,9 @@ import { UpdateToast } from './States';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-const info = (o: Partial<UpdateInfo> = {}): UpdateInfo => ({ available: true, version: '2.8.0', running: '2.7.4', restartPending: false, restartable: true, ...o });
+// The toast compares the server's version with the build's own; "the same version" must stay true after each release.
+declare const __APP_VERSION__: string;
+const info = (o: Partial<UpdateInfo> = {}): UpdateInfo => ({ available: true, version: '2.8.0', running: __APP_VERSION__, restartPending: false, restartable: true, ...o });
 const result = (o: Partial<UpdateResult> = {}): UpdateResult => ({ ok: true, from: '2.7.4', to: '2.8.0', changed: true, warnings: [], restartPending: false, restartable: true, turnsRunning: false, ...o });
 
 describe('UpdateToast', () => {

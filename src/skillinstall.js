@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { HOME, projectDir } from './config.js';
+import { commandEnv } from './auth.js';
 import { BUNDLED_SKILLS } from './skills.js';
 import { parseFrontmatter } from './commands.js';
 
@@ -118,7 +119,7 @@ export function fetchFromTemplates(specs, { log = () => {}, signal } = {}) {
     // cwd = the empty temp folder, so npx isn't affected by the project's package.json.
     // Every spec matched VALID above, so passing them through a shell (needed for npx.cmd) is safe.
     const child = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', args.map((a) => (/[\s]/.test(a) ? `"${a}"` : a)), {
-      cwd: tmp, shell: process.platform === 'win32', windowsHide: true, env: { ...process.env, CI: '1' }, signal,
+      cwd: tmp, shell: process.platform === 'win32', windowsHide: true, env: { ...commandEnv(), CI: '1' }, signal,
     });
     let output = '';
     const onData = (d) => {
@@ -220,7 +221,7 @@ export function fetchComponent(kind, specs, { log = () => {}, signal } = {}) {
   const args = ['-y', 'claude-code-templates@latest', KIND_FLAG[kind], specs.join(','), '--yes', '-d', tmp];
   return new Promise((resolve, reject) => {
     const child = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', args.map((a) => (/[\s]/.test(a) ? `"${a}"` : a)), {
-      cwd: tmp, shell: process.platform === 'win32', windowsHide: true, env: { ...process.env, CI: '1' }, signal,
+      cwd: tmp, shell: process.platform === 'win32', windowsHide: true, env: { ...commandEnv(), CI: '1' }, signal,
     });
     let output = '';
     const onData = (d) => {

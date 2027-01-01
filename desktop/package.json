@@ -1,0 +1,31 @@
+{
+  "name": "hieriescode-desktop",
+  "productName": "HieriesCode",
+  "private": true,
+  "version": "1.0.0",
+  "description": "HieriesCode for Windows: the HieriesChat agent in its own window.",
+  "author": "Gree Software Company",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-static.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "icons": "node scripts/make-icons.mjs",
+    "fire": "node scripts/fetch-fire.mjs",
+    "engine": "node scripts/stage-engine.mjs",
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "start": "pnpm build && electron .",
+    "appx": "pnpm build && pnpm engine && electron-builder --win appx --x64 --publish never",
+    "appx:arm64": "pnpm build && pnpm engine arm64 && electron-builder --win appx --arm64 --publish never",
+    "installer": "pnpm build && pnpm engine && electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "^24.9.0",
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.66.1",
+    "typescript": "^7.0.2"
+  },
+  "packageManager": "pnpm@12.21.0"
+}

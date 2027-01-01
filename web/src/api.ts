@@ -5,6 +5,8 @@
 // The token arrives once, in the URL fragment that `h-chat web` opens (#token=…). It is read at
 // start-up, removed from the address bar, kept in memory only and sent as a header.
 
+import { desktop } from './platform';
+
 export const TOKEN_HEADER = 'x-hieries-token';
 
 // ── Types (mirror src/server.js and the event list at the top of src/agent.js) ──
@@ -21,6 +23,8 @@ export interface SessionInfo {
   mode: Mode;
   running: boolean;
   provider: { id: string; name: string; available: boolean } | null;
+  /** Desktop: the user hasn't agreed yet to send messages to this online provider. */
+  needsConsent?: boolean;
   pending: ApprovalRequest[];
   todos: Todo[];
   empty: boolean;
@@ -166,6 +170,9 @@ export type AgentEvent = { seq: number; at: number; agent?: AgentTag } & (
   | QuestionRequest
 );
 
+/** An app that runs models on this computer. tools: null when it doesn't say. */
+export interface LocalApp { id: string; name: string; running: boolean; models: { id: string; spec: string; tools: boolean | null; context: number | null }[] }
+
 export interface ProviderInfo {
   id: string; name: string; local: boolean; needsKey: boolean; site: string | null;
   hasKey: boolean; maskedKey: string | null; saved: boolean; fromEnvironment: boolean; search: boolean;
@@ -198,8 +205,11 @@ export function takeTokenFromUrl(loc: Location = window.location, hist: History 
 /** The folder the opening link asked for, if any (else the server's own folder). */
 export const startFolder = () => firstFolder;
 export const hasToken = () => !!token;
-/** For tests and the desktop shell, which hands the token over directly. */
-export function setToken(t: string | null) { token = t; }
+/** For tests and the desktop shell, which hands over the token (and the folder to open) directly. */
+export function setToken(t: string | null, folder: string | null = null) { token = t; firstFolder = folder; }
+
+/** What to call the local server when it can't be reached. */
+const LOST = desktop ? 'Lost the connection to the HieriesCode engine. It restarts by itself; try again in a moment.' : 'Lost the connection to h-chat web. Is it still running?';
 
 // ── Requests ────────────────────────────────────────────────────────────────
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -210,7 +220,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   try {
     res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' });
   } catch {
-    throw new ApiError(0, 'Lost the connection to h-chat web. Is it still running?');
+    throw new ApiError(0, LOST);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? `Request failed (${res.status}).`);
@@ -282,6 +292,15 @@ export const api = {
   /** Sends the key once. The caller must not keep it afterwards; the reply only has the masked form. */
   putKey: (providerId: string, key: string) =>
     call<{ id: string; name: string; hasKey: boolean; maskedKey: string; saved: boolean }>('PUT', `/api/providers/${enc(providerId)}/key`, { key }),
+  localModels: () => call<{ apps: LocalApp[] }>('GET', '/api/local-models'),
+  /** Starts "Sign in with OpenRouter"; open the address in the browser, then ask signInState until it ends. */
+  signIn: () => call<{ url: string }>('POST', '/api/openrouter-sign-in', {}),
+  signInState: () => call<{ state: 'none' | 'waiting' | 'done' | 'failed'; error: string | null }>('GET', '/api/openrouter-sign-in'),
+  cancelSignIn: () => call<{ ok: true }>('DELETE', '/api/openrouter-sign-in'),
+  consent: () => call<{ online: boolean }>('GET', '/api/consent'),
+  setConsent: (online: boolean) => call<{ online: boolean }>('PUT', '/api/consent', { online }),
+  /** Deletes conversations, attachments and keys. left: folders with files still in use. */
+  deleteData: () => call<{ ok: true; left: string[] }>('DELETE', '/api/data'),
   deleteKey: (providerId: string) =>
     call<{ id: string; removed: boolean; hasKey: boolean; maskedKey: string | null }>('DELETE', `/api/providers/${enc(providerId)}/key`),
 };
@@ -306,7 +325,7 @@ export function uploadFile(file: File, onProgress: (share: number) => void = () 
       if (xhr.status >= 200 && xhr.status < 300) { onProgress(1); resolve(data as UploadInfo); }
       else reject(new ApiError(xhr.status, (data as { error?: string }).error ?? `Upload failed (${xhr.status}).`));
     };
-    xhr.onerror = () => reject(new ApiError(0, 'Lost the connection to h-chat web while uploading.'));
+    xhr.onerror = () => reject(new ApiError(0, LOST));
     xhr.onabort = () => reject(new ApiError(0, 'Upload cancelled.'));
     xhr.send(file);
   });

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HOME, USER_SETTINGS, projectDir } from './config.js';
-import { bundledMcpConfigs } from './mcp.js';
+import { bundledMcpConfigs, bundledOff } from './mcp.js';
 import { loadCustomCommands, parseFrontmatter } from './commands.js';
 import { HOOK_EVENTS } from './hooks.js';
 
@@ -118,12 +118,11 @@ export function listMcp(cwd, session, settings = {}) {
   }
   // The servers that ship with HieriesChat (read-only; a server of the same name above replaces one, and it can be switched off).
   const mine = new Set(out.map((r) => r.name));
-  const off = new Set(Array.isArray(settings.mcp?.disabled) ? settings.mcp.disabled : []);
   for (const [name, cfg] of bundledMcpConfigs(cwd)) {
     const running = live?.get(name);
     out.push({
       name, scope: 'bundled', file: path.join('<install>', 'mcp.json'), command: cfg.command, args: cfg.args, env: {}, cwd: null,
-      overridden: mine.has(name), disabled: off.has(name),
+      overridden: mine.has(name), disabled: bundledOff(name, settings),
       status: running ? { state: running.state, error: running.error, tools: running.tools.length } : null,
     });
   }
@@ -137,8 +136,12 @@ export function setBundledMcp(cwd, name, enabled) {
   const json = readJson(file) ?? {};
   const mcp = isObj(json.mcp) ? json.mcp : {};
   const off = new Set(Array.isArray(mcp.disabled) ? mcp.disabled : []);
+  const on = new Set(Array.isArray(mcp.enabled) ? mcp.enabled : []); // only matters for servers that start switched off
   if (enabled) off.delete(name); else off.add(name);
-  writeJson(file, { ...json, mcp: { ...mcp, disabled: [...off] } });
+  on.delete(name);
+  if (enabled && bundledOff(name)) on.add(name);
+  const { enabled: _was, ...rest } = mcp;
+  writeJson(file, { ...json, mcp: { ...rest, disabled: [...off], ...(on.size ? { enabled: [...on] } : {}) } });
 }
 
 function cleanMcp(cfg, previous = {}) {

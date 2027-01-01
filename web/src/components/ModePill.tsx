@@ -5,6 +5,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, TriangleAlert } from 'lucide-react';
 import type { Mode } from '../api';
+import { Ember } from './Ember';
+import { Backdrop, Presence } from './Motion';
 
 export const MODES: Mode[] = ['auto', 'manual', 'plan', 'ultracode'];
 export const CYCLE: Mode[] = ['auto', 'manual', 'plan'];
@@ -92,7 +94,7 @@ export function ModeSlider({ modes, mode, onSelect, label = 'Permission mode' }:
       </div>
       {/* The description follows the stop you're on; it slides up when it changes. */}
       <p key={modes[shown]} className="animate-slide-up mt-2 flex items-start gap-2 text-[13px] leading-snug text-muted">
-        <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${MODE_INFO[modes[shown]].dot}`} aria-hidden />
+        {modes[shown] === 'ultracode' ? <Ember size={13} className="mt-0.5 text-danger" /> : <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${MODE_INFO[modes[shown]].dot}`} aria-hidden />}
         {MODE_INFO[modes[shown]].info}
       </p>
     </div>
@@ -125,7 +127,7 @@ export function ModePill({ mode, onChange }: { mode: Mode; onChange: (m: Mode) =
       <button ref={button} type="button" aria-haspopup="dialog" aria-expanded={open} title="Permission mode (Shift+Tab to switch)"
         onClick={() => setOpen(!open)}
         className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] font-medium transition-colors duration-200 ${info.tone}`}>
-        <span className={`h-2 w-2 rounded-full transition-colors duration-200 ${info.dot}`} />{info.pill}<ChevronDown size={13} className="opacity-60" />
+        {mode === 'ultracode' ? <Ember size={13} /> : <span className={`h-2 w-2 rounded-full transition-colors duration-200 ${info.dot}`} />}{info.pill}<ChevronDown size={13} className="opacity-60" />
       </button>
       {open && (
         <div role="dialog" aria-label="Permission mode"
@@ -135,7 +137,7 @@ export function ModePill({ mode, onChange }: { mode: Mode; onChange: (m: Mode) =
           <p className="mt-3 border-t border-border pt-2 text-[12px] text-faint">Shift+Tab in the message box switches Auto → Manual → Plan</p>
         </div>
       )}
-      {confirm && <UltraConfirm onCancel={() => { setConfirm(false); button.current?.focus(); }} onConfirm={() => { setConfirm(false); onChange('ultracode'); button.current?.focus(); }} />}
+      <Presence>{confirm && <UltraConfirm key="ultra" onCancel={() => { setConfirm(false); button.current?.focus(); }} onConfirm={() => { setConfirm(false); onChange('ultracode'); button.current?.focus(); }} />}</Presence>
     </div>
   );
 }
@@ -144,11 +146,9 @@ function UltraConfirm({ onCancel, onConfirm }: { onCancel: () => void; onConfirm
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => { cancel.current?.focus(); }, []);
   return (
-    <div className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-text/20 p-6"
-      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onCancel(); } }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
+    <Backdrop onClose={onCancel} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onCancel(); } }}>
       <div role="alertdialog" aria-modal="true" aria-labelledby="ultra-title" aria-describedby="ultra-body"
-        className="animate-pop-center w-full max-w-md rounded-card border border-border bg-surface p-6 shadow-composer">
+        className="w-full max-w-md rounded-card border border-border bg-surface p-6 shadow-composer">
         <h2 id="ultra-title" className="flex items-center gap-2.5 font-display text-[18px] font-semibold">
           <TriangleAlert size={19} className="text-danger" />Turn on UltraCode?
         </h2>
@@ -161,6 +161,6 @@ function UltraConfirm({ onCancel, onConfirm }: { onCancel: () => void; onConfirm
           <button type="button" onClick={onConfirm} className="rounded-control bg-danger px-4 py-2 text-[14px] font-medium text-surface">Turn on UltraCode</button>
         </div>
       </div>
-    </div>
+    </Backdrop>
   );
 }

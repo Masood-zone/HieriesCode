@@ -1,6 +1,8 @@
 // Dark mode: follows the system theme by default; the choice is kept in this browser only
 // (like notifications), not in the settings file the terminal reads. The .dark class on <html>
 // swaps the colour tokens in index.css; index.html applies it before first paint to avoid a flash.
+import { desktop } from './platform';
+
 export type Theme = 'system' | 'light' | 'dark';
 
 const KEY = 'hieries.theme';
@@ -28,6 +30,7 @@ export function applyTheme(): void {
   const dark = isDark();
   document.documentElement.classList.toggle('dark', dark);
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+  desktop?.setTheme(getTheme(), dark); // the window's own buttons and menus
 }
 
 export function setTheme(t: Theme): void {

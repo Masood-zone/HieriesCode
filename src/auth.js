@@ -55,6 +55,18 @@ export function applyCredentials() {
   }
 }
 
+const hidden = new Set();
+/** Keep these variables away from the commands, hooks and servers the agent starts (the desktop app's stored keys). */
+export function hideFromCommands(names) { for (const n of names) hidden.add(n); }
+/** The environment for a program the agent starts. */
+export function commandEnv() {
+  if (!hidden.size) return process.env;
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !hidden.has(k)));
+}
+
+/** Where keys are kept unless the host brings its own place (the desktop app encrypts them). */
+export const fileKeyStore = { load: loadCredentials, save: saveKey, remove: removeKeys };
+
 /** "nvapi-…abcd": enough to recognise a key without revealing it. */
 export const maskKey = (k) => (String(k).length > 12 ? `${String(k).slice(0, 6)}…${String(k).slice(-4)}` : '••••');
 

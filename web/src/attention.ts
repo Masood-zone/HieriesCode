@@ -1,7 +1,9 @@
 // Getting your attention when you're in another tab: the tab title shows what HieriesCode is
 // doing, and (if you turn it on in Settings) a browser notification says when a reply finishes or
-// an approval waits. The choice is kept in this browser only.
+// an approval waits. The choice is kept in this browser only. The desktop app sends its own
+// notifications from outside the page (desktop/src/main/notify.ts), so these stay off there.
 import { useEffect, useRef } from 'react';
+import { desktop } from './platform';
 
 const PREF = 'hieries.notify';
 
@@ -14,7 +16,7 @@ export function tabTitle({ title, running, waiting }: { title: string | null; ru
   return running ? `● ${name}` : name;
 }
 
-export const notificationsSupported = () => typeof window !== 'undefined' && 'Notification' in window;
+export const notificationsSupported = () => !desktop && typeof window !== 'undefined' && 'Notification' in window;
 export function notifyEnabled(): boolean {
   try { return notificationsSupported() && localStorage.getItem(PREF) === '1' && Notification.permission === 'granted'; } catch { return false; }
 }

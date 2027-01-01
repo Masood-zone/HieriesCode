@@ -3,6 +3,7 @@
 // saved in ~/.hierieschat/config.json; the page only ever sees the masked form.
 import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Eye, EyeOff, Keyboard, Loader2, Lock, Monitor, Moon, Pencil, Plus, Sparkles, Sun, Trash2, X } from 'lucide-react';
+import { desktop, type DesktopPrefs } from '../platform';
 import { notificationsSupported, notifyEnabled, setNotify } from '../attention';
 import { getTheme, onThemeChange, setTheme, type Theme } from '../theme';
 import { api, ApiError, type ModelGroup, type ProviderInfo, type SkillInfo, type UserSettings } from '../api';
@@ -10,10 +11,13 @@ import { modelLabel } from './ModelPicker';
 import { CYCLE, ModeSlider } from './ModePill';
 import { RankIcon } from './Agents';
 import { BUILD_VERSION } from '../changelog';
+import { DataSection } from './DataSection';
+import { Toggle } from './Toggle';
 import { CommandsTab, HooksTab, McpTab } from './ManageTabs';
 
-type Tab = 'models' | 'permissions' | 'agents' | 'skills' | 'commands' | 'mcp' | 'hooks' | 'appearance';
+type Tab = 'general' | 'models' | 'permissions' | 'agents' | 'skills' | 'commands' | 'mcp' | 'hooks' | 'appearance';
 const TABS: { id: Tab; label: string }[] = [
+  ...(desktop ? [{ id: 'general', label: 'General' } as const] : []),
   { id: 'models', label: 'Models & providers' }, { id: 'permissions', label: 'Permissions & thinking' }, { id: 'agents', label: 'Cavalry & Infantry' }, { id: 'skills', label: 'Skills' }, { id: 'commands', label: 'Commands' }, { id: 'mcp', label: 'MCP servers' }, { id: 'hooks', label: 'Hooks' }, { id: 'appearance', label: 'Appearance' },
 ];
 
@@ -30,7 +34,7 @@ export function SettingsPage({ sessionId, onKeysChanged, onShortcuts, onChangelo
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[1040px] px-10 py-10">
         <h1 className="font-display text-[30px] font-semibold tracking-tight">Settings</h1>
-        <p className="mt-1 text-[15px] text-muted">Your defaults, provider keys, skills, commands, MCP servers and hooks. They apply to HieriesCode and to h-chat in the terminal.</p>
+        <p className="mt-1 text-[15px] text-muted">Your defaults, provider keys, skills, commands, MCP servers and hooks. {desktop ? 'Except for keys and the General page, h-chat in the terminal uses them too.' : 'They apply to HieriesCode and to h-chat in the terminal.'}</p>
         <div className="mt-8 flex gap-10">
           <nav aria-label="Settings sections" className="w-[220px] shrink-0">
             <ul className="space-y-1">
@@ -54,6 +58,7 @@ export function SettingsPage({ sessionId, onKeysChanged, onShortcuts, onChangelo
           </nav>
           <div className="min-w-0 flex-1">
             {err && <p role="alert" className="mb-4 rounded-card bg-danger-tint px-4 py-3 text-[14px] text-danger">{err}</p>}
+            {tab === 'general' && <GeneralTab onConsent={onKeysChanged} />}
             {tab === 'models' && <ModelsTab sessionId={sessionId} settings={settings} save={save} onKeysChanged={onKeysChanged} />}
             {tab === 'permissions' && settings && <PermissionsTab settings={settings} save={save} />}
             {tab === 'agents' && <AgentsTab sessionId={sessionId} />}
@@ -97,7 +102,7 @@ function ModelsTab({ sessionId, settings, save, onKeysChanged }: { sessionId: st
         <ul className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
           {providers.filter((p) => !p.search).map((p) => <ProviderRow key={p.id} p={p} onChanged={changed} />)}
         </ul>
-        <p className="mt-3 flex gap-2 text-[13px] text-muted"><Lock size={14} className="mt-0.5 shrink-0" /><span>Keys are checked with the provider, then saved on this computer in <span className="font-mono">~/.hierieschat/config.json</span>. They are never shown again and only ever sent to that provider.</span></p>
+        <p className="mt-3 flex gap-2 text-[13px] text-muted"><Lock size={14} className="mt-0.5 shrink-0" /><span>Keys are checked with the provider, then {desktop ? 'encrypted with your Windows account and kept on this computer' : <>saved on this computer in <span className="font-mono">~/.hierieschat/config.json</span></>}. They are never shown again and only ever sent to that provider.</span></p>
       </section>
       <section>
         <h2 className="mb-3 font-display text-[18px] font-semibold">Web search</h2>
@@ -187,15 +192,24 @@ function ProviderRow({ p, onChanged }: { p: ProviderInfo; onChanged: () => void 
   );
 }
 
-function Toggle({ label, note, on, onChange }: { label: string; note: string; on: boolean; onChange: (v: boolean) => void }) {
+/** The desktop window's own settings, kept by the app rather than in the settings file the terminal reads. */
+function GeneralTab({ onConsent }: { onConsent: () => void }) {
+  const [prefs, setPrefs] = useState<DesktopPrefs | null>(null);
+  useEffect(() => { void desktop?.getPrefs().then(setPrefs); }, []);
+  const change = (p: Partial<DesktopPrefs>) => { void desktop?.setPrefs(p).then(setPrefs); };
+  if (!prefs) return null;
   return (
-    <div className="flex items-start justify-between gap-6 px-5 py-4">
-      <div><p className="text-[15px] font-medium">{label}</p><p className="mt-0.5 text-[13px] text-muted">{note}</p></div>
-      <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
-        className={`relative mt-1 h-6 w-11 shrink-0 rounded-full transition-colors ${on ? 'bg-primary' : 'bg-border'}`}>
-        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-surface transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} />
-      </button>
-    </div>
+    <section>
+      <h2 className="mb-3 font-display text-[18px] font-semibold">General</h2>
+      <div className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
+        <Toggle label="Keep running in the tray when I close the window" note="Running replies carry on. To close HieriesCode fully, right-click its tray icon and choose Quit."
+          on={prefs.closeToTray} onChange={(closeToTray) => change({ closeToTray })} />
+        <Toggle label="Notify me when HieriesCode finishes or needs approval" note="Only while you’re in another window. Clicking a notification opens its session."
+          on={prefs.notifications} onChange={(notifications) => change({ notifications })} />
+      </div>
+      <DataSection onConsent={onConsent} />
+      {desktop?.version && <p className="mt-8 text-[13px] text-muted">HieriesCode for Windows {desktop.version}</p>}
+    </section>
   );
 }
 
@@ -241,7 +255,7 @@ function PermissionsTab({ settings, save }: { settings: UserSettings; save: (p: 
           <Toggle label="Summarise long conversations" note="Older messages are summarised automatically when the context is 80% full." on={settings.autoCompact} onChange={(v) => save({ autoCompact: v })} />
         </div>
       </section>
-      <NotifySection />
+      {!desktop && <NotifySection />}
     </div>
   );
 }
@@ -318,7 +332,7 @@ function AppearanceTab() {
   return (
     <section>
       <h2 className="mb-1 font-display text-[18px] font-semibold">Appearance</h2>
-      <p className="mb-3 text-[14px] text-muted">The theme applies to this browser only. The button beside Settings in the sidebar cycles through the same three choices.</p>
+      <p className="mb-3 text-[14px] text-muted">{desktop ? 'The theme applies to this app only.' : 'The theme applies to this browser only.'} The button beside Settings in the sidebar cycles through the same three choices.</p>
       <div role="radiogroup" aria-label="Theme" className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
         {options.map(({ id, label, note, Icon }) => (
           <label key={id} className={`flex cursor-pointer items-start gap-3 px-5 py-4 ${theme === id ? 'bg-gold-tint' : 'hover:bg-sidebar'}`}>
@@ -345,7 +359,7 @@ function SkillsTab({ sessionId }: { sessionId: string | null }) {
           <Plus size={14} />New skill
         </button>
       </div>
-      <p className="mb-3 text-[14px] text-muted">Playbooks HieriesCode loads when a task matches, or when you name one with /skill-name. You can create and edit skills here; new ones are saved in <span className="font-mono">~/.hierieschat/skills</span>. Add more with <span className="font-mono">h-chat skills add</span>.</p>
+      <p className="mb-3 text-[14px] text-muted">Playbooks HieriesCode loads when a task matches, or when you name one with /skill-name. You can create and edit skills here; new ones are saved in <span className="font-mono">~/.hierieschat/skills</span>.{!desktop && <> Add more with <span className="font-mono">h-chat skills add</span>.</>}</p>
       {editing && <SkillEditor key={editing === 'new' ? 'new' : editing.name} name={editing === 'new' ? null : editing.name} onDone={() => { setEditing(null); load(); }} />}
       {skills === null ? <p className="text-muted">Loading…</p> : (
         <ul className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">

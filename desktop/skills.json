@@ -1,0 +1,23 @@
+{
+  "note": "The skills the desktop app ships: our own, and third-party ones whose files state a licence that allows redistribution. The rest (skills/skills.lock.json) stay available through the CLI. Penetration-testing and screen-control skills are left out on purpose: they look like malware to a scanner.",
+  "own": [
+    "api-design",
+    "code-review",
+    "debugging",
+    "frontend-design",
+    "git-workflow",
+    "project-architecture",
+    "skill-creator",
+    "testing",
+    "web-app-scaffold"
+  ],
+  "licensed": {
+    "database-schema-designer": "MIT",
+    "markitdown": "MIT",
+    "mcp-builder": "Apache-2.0",
+    "postgres-best-practices": "MIT",
+    "railway-database": "MIT",
+    "senior-frontend": "MIT",
+    "seo": "MIT"
+  }
+}

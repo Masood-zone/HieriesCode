@@ -310,6 +310,73 @@ test('interrupt aborts the turn, and a pending question is closed as "no"', asyn
   assert.equal((await json(`/api/sessions/${s2.id}`)).body.running, false);
 });
 
+test('onActivity tells a host what runs and waits, and stopTurn stops a reply', async () => {
+  const reports = [];
+  let wake = () => {};
+  const s = await startServer({ cwd: project, settings, onActivity: (list) => { reports.push(list); wake(); } });
+  const call2 = (p, body) => fetch(`http://127.0.0.1:${s.port}${p}`, { method: 'POST', headers: { [TOKEN_HEADER]: s.token, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  /** The first report (new ones only) where the session matches. */
+  const report = async (id, ok) => {
+    const end = Date.now() + 10_000;
+    for (;;) {
+      while (reports.length) { const row = reports.shift().find((x) => x.id === id); if (row && ok(row)) return row; }
+      if (Date.now() > end) throw new Error('no matching activity report');
+      await new Promise((r) => { wake = r; setTimeout(r, 200); });
+    }
+  };
+  let release = () => {};
+  try {
+    const { id } = await call2('/api/sessions', { mode: 'manual' });
+    script = [call('c1', 'run_command', { command: 'echo hi' }), { content: 'ok' }];
+    await call2(`/api/sessions/${id}/prompt`, { text: 'run it' });
+    const waiting = await report(id, (r) => r.waiting);
+    assert.equal(waiting.waiting, 'approval');
+    assert.equal(waiting.title, 'run it');
+    assert.equal(waiting.cwd, project);
+    assert.equal(waiting.running, true);
+    const { pending } = await (await fetch(`http://127.0.0.1:${s.port}/api/sessions/${id}`, { headers: { [TOKEN_HEADER]: s.token } })).json();
+    await call2(`/api/sessions/${id}/answer`, { id: pending[0].id, choice: 'yes' });
+    const done = await report(id, (r) => !r.running);
+    assert.deepEqual([done.waiting, done.outcome], [null, 'done']);
+
+    hold = new Promise((r) => { release = r; });
+    await call2(`/api/sessions/${id}/prompt`, { text: 'again' });
+    await report(id, (r) => r.running);
+    assert.equal(s.stopTurn('nope'), false);
+    assert.equal(s.stopTurn(id), true);
+    assert.equal((await report(id, (r) => !r.running)).outcome, 'stopped');
+    assert.equal(s.stopTurn(id), false);
+  } finally { release(); hold = null; script = []; await s.close(); }
+});
+
+test('a host can keep the keys itself, switch self-updates off and add to the system prompt', async () => {
+  const kept = {};
+  const keyStore = { load: () => kept, save: async (name, key) => { kept[name] = key; }, remove: async (name) => { const had = name in kept; delete kept[name]; return had ? [name] : []; } };
+  const s = await startServer({ cwd: project, settings, updates: false, keyStore, appendSystemPrompt: 'HOST-NOTE-42', listOwnFolder: false });
+  const call2 = (p, method = 'GET', body) => fetch(`http://127.0.0.1:${s.port}${p}`, { method, headers: { [TOKEN_HEADER]: s.token, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
+  const had = process.env.TEST_API_KEY;
+  delete process.env.TEST_API_KEY;
+  try {
+    assert.equal((await call2('/api/update', 'POST', {})).status, 403);
+    assert.equal((await (await call2('/api/update')).json()).available, null);
+
+    assert.equal((await call2('/api/providers/keyed/key', 'PUT', { key: GOOD_KEY })).status, 200);
+    assert.equal(kept.TEST_API_KEY, GOOD_KEY);
+    assert.ok(!fs.existsSync(CREDENTIALS_FILE) || !fs.readFileSync(CREDENTIALS_FILE, 'utf8').includes(GOOD_KEY));
+    const row = (await (await call2('/api/providers')).json()).providers.find((p) => p.id === 'keyed');
+    assert.deepEqual([row.saved, row.fromEnvironment], [true, false]);
+    assert.equal((await call2('/api/providers/keyed/key', 'DELETE')).status, 200);
+    assert.deepEqual([kept.TEST_API_KEY, process.env.TEST_API_KEY], [undefined, undefined]);
+
+    const { id } = await (await call2('/api/sessions', 'POST', {})).json();
+    script = [{ content: 'ok' }];
+    const ended = collect(id, (e) => e.type === 'turn_end', { token: s.token, port: s.port });
+    await call2(`/api/sessions/${id}/prompt`, 'POST', { text: 'hi' });
+    await ended;
+    assert.match(JSON.stringify(lastChat.messages[0]), /HOST-NOTE-42/);
+  } finally { if (had !== undefined) process.env.TEST_API_KEY = had; script = []; await s.close(); }
+});
+
 test('mode and model can be changed; bad values are refused', async () => {
   const s = await newSession();
   assert.equal((await json(`/api/sessions/${s.id}/mode`, { method: 'POST', body: { mode: 'plan' } })).body.mode, 'plan');
