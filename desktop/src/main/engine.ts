@@ -6,13 +6,21 @@ import { utilityProcess, type UtilityProcess } from 'electron';
 import type { Activity, RecentSession } from '../shared/types.js';
 import { paths } from './paths.js';
 import { readState, saveState } from './store.js';
+import { loadKeys, saveKeys, type Keys } from './vault.js';
+
+/** Bundled tool servers that download a package with npx when they start: off until the user turns them on. */
+const OPT_IN_SERVERS = ['filesystem', 'context7'];
+/** The Store package's folder rules, which the agent and the user would otherwise only notice as missing files. */
+const STORE_NOTE = `# Running inside the Windows Store package
+Commands you run here share the package's private copy of AppData. New files or folders created directly under %APPDATA% or %LOCALAPPDATA% are only visible to HieriesCode, not to the user's own terminal or other programs. Everything else (the project, the home folder, other drives) is normal. If a task needs something new under AppData that other programs must see, tell the user and give them the command to run in their own terminal.`;
 
 type HostMessage =
   | { type: 'ready'; port: number }
   | { type: 'failed'; message: string }
   | { type: 'log'; text: string }
   | { type: 'activity'; sessions: Activity[] }
-  | { type: 'recent'; sessions: RecentSession[] };
+  | { type: 'recent'; sessions: RecentSession[] }
+  | { type: 'save-keys'; keys: Keys };
 
 const MAX_CRASHES = 5;
 const CRASH_WINDOW_MS = 60_000;
@@ -54,6 +62,11 @@ export class Engine extends EventEmitter<EngineEvents> {
         if (m.type === 'log') console.log(`engine: ${m.text}`);
         if (m.type === 'activity') this.emit('activity', m.sessions);
         if (m.type === 'recent') this.emit('recent', m.sessions);
+        if (m.type === 'save-keys') {
+          let error: string | undefined;
+          try { saveKeys(m.keys); } catch (e) { error = e instanceof Error ? e.message : String(e); }
+          child.postMessage({ type: 'keys-saved', error });
+        }
         if (m.type === 'failed') { clearTimeout(timer); reject(new Error(m.message)); }
         if (m.type === 'ready') {
           ready = true;
@@ -72,6 +85,7 @@ export class Engine extends EventEmitter<EngineEvents> {
       child.postMessage({
         type: 'start', engineDir: paths.engineDir, webDir: paths.webDir,
         port: this.port || readState().port || 0, token: this.token, cwd: this.cwd,
+        keys: loadKeys(), mcp: { optIn: OPT_IN_SERVERS }, note: process.windowsStore ? STORE_NOTE : undefined,
       });
     });
   }

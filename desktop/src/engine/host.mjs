@@ -1,10 +1,11 @@
 // The engine process. Electron's main process starts this file in a utilityProcess; it hosts the
 // same server `h-chat web` uses (src/server.js), so a long turn or a crash never freezes the window.
 //
-//   main → host   { type: 'start', engineDir, webDir, port, token, cwd }
-//                 { type: 'stop' } | { type: 'stop-turn', id }
+//   main → host   { type: 'start', engineDir, webDir, port, token, cwd, keys, mcp, note }
+//                 { type: 'stop' } | { type: 'stop-turn', id } | { type: 'keys-saved', error? }
 //   host → main   { type: 'ready', port } | { type: 'failed', message } | { type: 'log', text }
 //                 { type: 'activity', sessions } | { type: 'recent', sessions }   (for the tray)
+//                 { type: 'save-keys', keys }   (the main process encrypts them)
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -21,11 +22,48 @@ function recentSessions({ listProjects, listSessions }) {
     .map(({ id, title, cwd }) => ({ id, title, cwd }));
 }
 
-async function start({ engineDir, webDir, port, token, cwd }) {
+let savedReply = null;
+/** Send the keys to the main process and wait until they are stored. */
+const storeKeys = (keys) => new Promise((resolve, reject) => {
+  savedReply = (error) => { savedReply = null; if (error) reject(new Error(error)); else resolve(); };
+  post({ type: 'save-keys', keys });
+});
+
+/**
+ * Keys added in the app live in the vault; keys from `h-chat login` are still read from its file.
+ * Removing a key removes it from both, so "Remove" in Settings means gone.
+ */
+function vault(keys, file, hide) {
+  return {
+    load: () => ({ ...file.load(), ...keys }),
+    async save(name, key) {
+      await storeKeys({ ...keys, [name]: key });
+      keys[name] = key;
+      hide([name]);
+    },
+    async remove(name) {
+      const removed = new Set(file.remove(name));
+      if (name in keys) {
+        const { [name]: _gone, ...rest } = keys;
+        await storeKeys(rest);
+        delete keys[name];
+        removed.add(name);
+      }
+      return [...removed];
+    },
+  };
+}
+
+async function start({ engineDir, webDir, port, token, cwd, keys = {}, mcp, note }) {
   const load = (file) => import(pathToFileURL(path.join(engineDir, 'src', file)).href);
-  const { applyCredentials } = await load('auth.js');
-  applyCredentials();
-  const [{ startServer }, saved] = await Promise.all([load('server.js'), load('sessions.js')]);
+  const { fileKeyStore, hideFromCommands } = await load('auth.js');
+  const keyStore = vault(keys, fileKeyStore, hideFromCommands);
+  // A real environment variable wins, as in the CLI. Stored keys stay out of the commands the agent runs.
+  for (const [name, key] of Object.entries(keyStore.load())) {
+    if (key && !process.env[name]) { process.env[name] = key; hideFromCommands([name]); }
+  }
+  const [{ startServer }, { setHostMcp }, saved] = await Promise.all([load('server.js'), load('mcp.js'), load('sessions.js')]);
+  setHostMcp(mcp);
   const sendRecent = () => { try { post({ type: 'recent', sessions: recentSessions(saved) }); } catch (e) { post({ type: 'log', text: `recent sessions: ${e?.message ?? e}` }); } };
   let running = 0;
   const onActivity = (sessions) => {
@@ -34,7 +72,7 @@ async function start({ engineDir, webDir, port, token, cwd }) {
     if (now !== running) sendRecent(); // a reply started or ended: the order changed
     running = now;
   };
-  const opts = { cwd, token, distDir: webDir, listOwnFolder: false, onActivity, log: (text) => post({ type: 'log', text: String(text) }) };
+  const opts = { cwd, token, distDir: webDir, listOwnFolder: false, updates: false, keyStore, appendSystemPrompt: note, onActivity, log: (text) => post({ type: 'log', text: String(text) }) };
   try { server = await startServer({ ...opts, port }); } catch (e) {
     if (e?.code !== 'EADDRINUSE' && e?.code !== 'EACCES') throw e;
     server = await startServer({ ...opts, port: 0 }); // the usual port is taken: use any free one
@@ -45,6 +83,7 @@ async function start({ engineDir, webDir, port, token, cwd }) {
 
 main.on('message', ({ data }) => {
   if (data?.type === 'start') start(data).catch((e) => post({ type: 'failed', message: String(e?.message ?? e) }));
+  if (data?.type === 'keys-saved') savedReply?.(data.error);
   if (data?.type === 'stop-turn') server?.stopTurn(data.id);
   if (data?.type === 'stop') Promise.resolve(server?.close()).finally(() => process.exit(0));
 });

@@ -20,6 +20,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HOME, projectDir } from './config.js';
+import { commandEnv } from './auth.js';
 
 /** Commands that ship with HieriesChat: <install>/commands. Lowest priority: yours and the project's win. */
 export const BUNDLED_COMMANDS = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), 'commands');
@@ -81,7 +82,7 @@ export function expandCommand(cmd, args = '', cwd = process.cwd()) {
   // !`command` → the command's output (like Claude Code's dynamic context).
   text = text.replace(/!`([^`]+)`/g, (_m, command) => {
     try {
-      const out = execSync(command, { cwd, timeout: 10_000, windowsHide: true, env: process.env }).toString();
+      const out = execSync(command, { cwd, timeout: 10_000, windowsHide: true, env: commandEnv() }).toString();
       return out.trim().slice(0, 4000) || '(no output)';
     } catch (e) {
       return `(command failed: ${String(e.message).slice(0, 120)})`;

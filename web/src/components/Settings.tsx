@@ -32,7 +32,7 @@ export function SettingsPage({ sessionId, onKeysChanged, onShortcuts, onChangelo
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[1040px] px-10 py-10">
         <h1 className="font-display text-[30px] font-semibold tracking-tight">Settings</h1>
-        <p className="mt-1 text-[15px] text-muted">Your defaults, provider keys, skills, commands, MCP servers and hooks. They apply to HieriesCode and to h-chat in the terminal.</p>
+        <p className="mt-1 text-[15px] text-muted">Your defaults, provider keys, skills, commands, MCP servers and hooks. {desktop ? 'Except for keys and the General page, h-chat in the terminal uses them too.' : 'They apply to HieriesCode and to h-chat in the terminal.'}</p>
         <div className="mt-8 flex gap-10">
           <nav aria-label="Settings sections" className="w-[220px] shrink-0">
             <ul className="space-y-1">
@@ -100,7 +100,7 @@ function ModelsTab({ sessionId, settings, save, onKeysChanged }: { sessionId: st
         <ul className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
           {providers.filter((p) => !p.search).map((p) => <ProviderRow key={p.id} p={p} onChanged={changed} />)}
         </ul>
-        <p className="mt-3 flex gap-2 text-[13px] text-muted"><Lock size={14} className="mt-0.5 shrink-0" /><span>Keys are checked with the provider, then saved on this computer in <span className="font-mono">~/.hierieschat/config.json</span>. They are never shown again and only ever sent to that provider.</span></p>
+        <p className="mt-3 flex gap-2 text-[13px] text-muted"><Lock size={14} className="mt-0.5 shrink-0" /><span>Keys are checked with the provider, then {desktop ? 'encrypted with your Windows account and kept on this computer' : <>saved on this computer in <span className="font-mono">~/.hierieschat/config.json</span></>}. They are never shown again and only ever sent to that provider.</span></p>
       </section>
       <section>
         <h2 className="mb-3 font-display text-[18px] font-semibold">Web search</h2>
@@ -368,7 +368,7 @@ function SkillsTab({ sessionId }: { sessionId: string | null }) {
           <Plus size={14} />New skill
         </button>
       </div>
-      <p className="mb-3 text-[14px] text-muted">Playbooks HieriesCode loads when a task matches, or when you name one with /skill-name. You can create and edit skills here; new ones are saved in <span className="font-mono">~/.hierieschat/skills</span>. Add more with <span className="font-mono">h-chat skills add</span>.</p>
+      <p className="mb-3 text-[14px] text-muted">Playbooks HieriesCode loads when a task matches, or when you name one with /skill-name. You can create and edit skills here; new ones are saved in <span className="font-mono">~/.hierieschat/skills</span>.{!desktop && <> Add more with <span className="font-mono">h-chat skills add</span>.</>}</p>
       {editing && <SkillEditor key={editing === 'new' ? 'new' : editing.name} name={editing === 'new' ? null : editing.name} onDone={() => { setEditing(null); load(); }} />}
       {skills === null ? <p className="text-muted">Loading…</p> : (
         <ul className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">

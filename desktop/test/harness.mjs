@@ -12,13 +12,14 @@ const electronPath = createRequire(import.meta.url)('electron');
 
 /** A fake OpenAI-compatible provider. Each request takes the next scripted reply. */
 export async function startModel() {
-  const model = { script: [], hold: null, requests: [], url: '' };
+  const model = { script: [], hold: null, requests: [], auth: [], url: '' };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
     req.on('end', async () => {
       if (req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'm' }] })); return; }
       model.requests.push(JSON.parse(body));
+      model.auth.push(req.headers.authorization);
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(': wait\n\n');
       if (model.hold) await model.hold;

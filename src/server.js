@@ -34,7 +34,7 @@ import { verifyKey, modelsFor, effortFields, requestsLastMinute, isAbort } from 
 import { supportsVision, IMAGES_DIR, imageMime, MAX_ATTACHMENT_BYTES } from './attachments.js';
 import { visionTarget } from './vision.js';
 import { inspectFile, attachmentBlock, nativePdf, uploadDir, UPLOADS_DIR, fmtBytes } from './files.js';
-import { loadCredentials, saveKey, removeKeys, maskKey, loginTarget, EXTRA_LOGINS } from './auth.js';
+import { fileKeyStore, maskKey, loginTarget, EXTRA_LOGINS } from './auth.js';
 import { fileSuggestions } from './suggest.js';
 import { MODES } from './permissions.js';
 import { listAgents, stopAgent, DEFAULTS as FORCE_DEFAULTS } from './forces.js';
@@ -91,6 +91,9 @@ function sameToken(given, token) {
  * origins: [] extra allowed origins (the Vite dev server), log(message),
  * onActivity(sessions): called after a reply starts or ends and when a question opens or closes,
  * with every open session as { id, title, cwd, running, waiting, outcome } (the desktop tray),
+ * updates (true): offer and run self-updates; false when the host updates the app itself,
+ * keyStore: { load(), save(env, key), remove(env) } (may be async) where API keys are kept,
+ * appendSystemPrompt: what the host wants every session to know,
  * listOwnFolder (true): show cwd among the projects even without saved sessions }.
  * Resolves to { port, token, url, close(), stopTurn(id) }; url opens the app with the token.
  */
@@ -104,6 +107,7 @@ export async function startServer(opts = {}) {
   const settings = (dir = cwd) => opts.settings ?? loadSettings(dir);
   const REPLAY = Number(opts.replay) > 0 ? Number(opts.replay) : REPLAY_DEFAULT; // tests shrink it to exercise the resync path
   const extraOrigins = new Set(opts.origins ?? []);
+  const keyStore = opts.keyStore ?? fileKeyStore;
 
   /** id → { session, seq, events[], clients:Set, pending:Map, controller, running, queue } */
   const open = new Map();
@@ -216,7 +220,7 @@ export async function startServer(opts = {}) {
       where = path.resolve(found.cwd);
       saved = loadSession(found.cwd, found.id);
     }
-    const session = createSession({ cwd: where, settings: settings(where), model, permissions: { mode } });
+    const session = createSession({ cwd: where, settings: settings(where), model, permissions: { mode }, appendSystemPrompt: opts.appendSystemPrompt });
     if (saved) resumeInto(session, saved);
     const entry = { id: session.id, session, seq: 0, events: [], clients: new Set(), pending: new Map(), controller: null, running: false, turn: null };
     open.set(entry.id, entry);
@@ -344,7 +348,7 @@ export async function startServer(opts = {}) {
   function startTurn(entry, text, body = {}) {
     const { session } = entry;
     if (!session.provider?.available) {
-      throw new HttpError(400, `${session.provider?.name ?? 'The provider'} has no API key. Add one in Settings, or run "h-chat login".`);
+      throw new HttpError(400, `${session.provider?.name ?? 'The provider'} has no API key. Add one in Settings${opts.keyStore ? '' : ', or run "h-chat login"'}.`);
     }
     const raw = String(text ?? '');
     const att = attachments(session, body);
@@ -467,7 +471,7 @@ export async function startServer(opts = {}) {
 
   // ── Providers and keys ────────────────────────────────────────────────────
   function providerList() {
-    const saved = loadCredentials();
+    const saved = keyStore.load();
     const rows = [...Object.values(getProviders(settings())), ...Object.values(EXTRA_LOGINS)];
     return rows.map((p) => {
       const key = p.keyEnv ? process.env[p.keyEnv] : null;
@@ -493,17 +497,17 @@ export async function startServer(opts = {}) {
         throw new HttpError(502, `Could not check the key with ${target.name}: ${String(e?.message ?? e).replaceAll(key, maskKey(key))}`);
       }
     }
-    saveKey(target.keyEnv, key);
+    await keyStore.save(target.keyEnv, key);
     process.env[target.keyEnv] = key;
     refreshProviders();
     return { id: target.id, name: target.name, hasKey: true, maskedKey: maskKey(key), saved: true };
   }
 
-  function deleteKey(id) {
+  async function deleteKey(id) {
     const target = loginTarget(id, getProviders(settings()));
     if (!target) throw new HttpError(404, `Unknown provider "${id}".`);
-    const saved = loadCredentials()[target.keyEnv];
-    const removed = removeKeys(target.keyEnv);
+    const saved = keyStore.load()[target.keyEnv];
+    const removed = await keyStore.remove(target.keyEnv);
     if (saved && process.env[target.keyEnv] === saved) delete process.env[target.keyEnv];
     refreshProviders();
     const left = process.env[target.keyEnv];
@@ -823,6 +827,11 @@ export async function startServer(opts = {}) {
       });
     }
 
+    if (parts[0] === 'update' && opts.updates === false) {
+      if (m === 'GET') return send(res, 200, { available: null, ...updateInfo() });
+      throw new HttpError(403, 'This app is updated by the store it came from.');
+    }
+
     if (m === 'GET' && parts[0] === 'update') {
       if (url.searchParams.get('check') === '0') return send(res, 200, { available: null, ...updateInfo() }); // cheap poll while restarting
       const available = await Promise.race([checkForUpdate(installRoot, path.join(HOME, 'update-check.json')), new Promise((r) => setTimeout(() => r(null), 20_000))]);
@@ -919,7 +928,7 @@ export async function startServer(opts = {}) {
         return send(res, 200, { models: list.slice(0, 2000).map((x) => modelRow(p, x.id, x)) });
       }
       if (parts.length === 3 && parts[2] === 'key' && m === 'PUT') return send(res, 200, await putKey(parts[1], body?.key));
-      if (parts.length === 3 && parts[2] === 'key' && m === 'DELETE') return send(res, 200, deleteKey(parts[1]));
+      if (parts.length === 3 && parts[2] === 'key' && m === 'DELETE') return send(res, 200, await deleteKey(parts[1]));
     }
 
     throw new HttpError(404, 'Not found.');
@@ -977,7 +986,7 @@ export async function startServer(opts = {}) {
       ...SECURITY_HEADERS,
       'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream',
       'Content-Length': st.size,
-      'Cache-Control': isHtml ? 'no-store' : 'public, max-age=31536000, immutable',
+      'Cache-Control': isHtml ? 'no-store' : rel.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', // only built assets carry a hash in their name
       ...(isHtml ? { 'Content-Security-Policy': PAGE_CSP } : {}),
     });
     if (req.method === 'HEAD') return res.end();

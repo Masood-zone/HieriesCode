@@ -12,6 +12,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HOME } from './config.js';
+import { commandEnv } from './auth.js';
 
 /** Servers that ship with HieriesChat: <install>/mcp.json. Lowest priority: yours and the project's win. */
 export const BUNDLED_MCP_FILE = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), 'mcp.json');
@@ -23,11 +24,21 @@ const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8
 
 const parseServer = (cfg) => ({ command: String(cfg.command), args: Array.isArray(cfg.args) ? cfg.args.map(String) : [], env: cfg.env && typeof cfg.env === 'object' ? cfg.env : {}, cwd: cfg.cwd ? String(cfg.cwd) : undefined });
 
+/** What the host adds (the desktop app): its own servers, and bundled ones that start switched off. */
+let host = { servers: {}, optIn: new Set() };
+export function setHostMcp({ servers = {}, optIn = [] } = {}) { host = { servers, optIn: new Set(optIn) }; }
+
+/** Whether a bundled server is switched off: by the user, or from the start when it is opt-in and they haven't turned it on. */
+export function bundledOff(name, settings = {}) {
+  const has = (list) => Array.isArray(list) && list.includes(name);
+  return has(settings.mcp?.disabled) || (host.optIn.has(name) && !has(settings.mcp?.enabled));
+}
+
 /** The bundled servers: name → config. Their folder arguments ("." ) mean the project, so they run in it. */
 export function bundledMcpConfigs(cwd) {
   const out = new Map();
   if (process.env.HIERIES_BUNDLED_MCP === '0') return out; // the test suite must never start npx
-  for (const [name, cfg] of Object.entries(readJson(BUNDLED_MCP_FILE)?.mcpServers ?? {})) {
+  for (const [name, cfg] of Object.entries({ ...readJson(BUNDLED_MCP_FILE)?.mcpServers, ...host.servers })) {
     if (cfg && typeof cfg === 'object' && cfg.command) out.set(name, { ...parseServer(cfg), cwd: cwd });
   }
   return out;
@@ -41,8 +52,7 @@ export function bundledMcpConfigs(cwd) {
 export function loadMcpConfigs(cwd, settings) {
   const map = new Map();
   if (settings) {
-    const off = new Set(Array.isArray(settings.mcp?.disabled) ? settings.mcp.disabled : []);
-    for (const [name, cfg] of bundledMcpConfigs(cwd)) if (!off.has(name)) map.set(name, cfg);
+    for (const [name, cfg] of bundledMcpConfigs(cwd)) if (!bundledOff(name, settings)) map.set(name, cfg);
   }
   const files = [path.join(HOME, 'mcp.json'), path.join(cwd, '.mcp.json')];
   for (const f of files) {
@@ -109,7 +119,7 @@ class McpServer {
     // Node refuses to spawn .bat/.cmd without a shell (spawn EINVAL); quote args that contain spaces.
     const shell = /\.(cmd|bat)$/i.test(command);
     const args = shell ? this.cfg.args.map((a) => (/\s/.test(a) ? `"${a}"` : a)) : this.cfg.args;
-    return spawn(command, args, { cwd: this.cfg.cwd, shell, windowsHide: true, env: { ...process.env, ...this.cfg.env } });
+    return spawn(command, args, { cwd: this.cfg.cwd, shell, windowsHide: true, env: { ...commandEnv(), ...this.cfg.env } });
   }
 
   async handshake(child) {

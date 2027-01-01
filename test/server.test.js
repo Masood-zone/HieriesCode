@@ -349,6 +349,34 @@ test('onActivity tells a host what runs and waits, and stopTurn stops a reply', 
   } finally { release(); hold = null; script = []; await s.close(); }
 });
 
+test('a host can keep the keys itself, switch self-updates off and add to the system prompt', async () => {
+  const kept = {};
+  const keyStore = { load: () => kept, save: async (name, key) => { kept[name] = key; }, remove: async (name) => { const had = name in kept; delete kept[name]; return had ? [name] : []; } };
+  const s = await startServer({ cwd: project, settings, updates: false, keyStore, appendSystemPrompt: 'HOST-NOTE-42', listOwnFolder: false });
+  const call2 = (p, method = 'GET', body) => fetch(`http://127.0.0.1:${s.port}${p}`, { method, headers: { [TOKEN_HEADER]: s.token, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
+  const had = process.env.TEST_API_KEY;
+  delete process.env.TEST_API_KEY;
+  try {
+    assert.equal((await call2('/api/update', 'POST', {})).status, 403);
+    assert.equal((await (await call2('/api/update')).json()).available, null);
+
+    assert.equal((await call2('/api/providers/keyed/key', 'PUT', { key: GOOD_KEY })).status, 200);
+    assert.equal(kept.TEST_API_KEY, GOOD_KEY);
+    assert.ok(!fs.existsSync(CREDENTIALS_FILE) || !fs.readFileSync(CREDENTIALS_FILE, 'utf8').includes(GOOD_KEY));
+    const row = (await (await call2('/api/providers')).json()).providers.find((p) => p.id === 'keyed');
+    assert.deepEqual([row.saved, row.fromEnvironment], [true, false]);
+    assert.equal((await call2('/api/providers/keyed/key', 'DELETE')).status, 200);
+    assert.deepEqual([kept.TEST_API_KEY, process.env.TEST_API_KEY], [undefined, undefined]);
+
+    const { id } = await (await call2('/api/sessions', 'POST', {})).json();
+    script = [{ content: 'ok' }];
+    const ended = collect(id, (e) => e.type === 'turn_end', { token: s.token, port: s.port });
+    await call2(`/api/sessions/${id}/prompt`, 'POST', { text: 'hi' });
+    await ended;
+    assert.match(JSON.stringify(lastChat.messages[0]), /HOST-NOTE-42/);
+  } finally { if (had !== undefined) process.env.TEST_API_KEY = had; script = []; await s.close(); }
+});
+
 test('mode and model can be changed; bad values are refused', async () => {
   const s = await newSession();
   assert.equal((await json(`/api/sessions/${s.id}/mode`, { method: 'POST', body: { mode: 'plan' } })).body.mode, 'plan');
