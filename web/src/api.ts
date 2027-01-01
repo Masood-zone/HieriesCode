@@ -362,6 +362,7 @@ export function subscribe(sessionId: string, onEvent: (e: AgentEvent) => void, o
         if (ctl.signal.aborted) break;
       }
       if (ctl.signal.aborted) break;
+      if (lastSeq) onStatus('reconnecting'); // say so now, not only when the next try starts
       await new Promise((r) => setTimeout(r, delay));
       delay = Math.min(delay * 2, 5000);
     }

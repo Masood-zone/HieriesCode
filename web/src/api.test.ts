@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readEvents, takeTokenFromUrl, hasToken, setToken, startFolder, api, TOKEN_HEADER, type AgentEvent } from './api';
+import { readEvents, subscribe, takeTokenFromUrl, hasToken, setToken, startFolder, api, TOKEN_HEADER, type AgentEvent } from './api';
 
 const stream = (chunks: string[]) => new ReadableStream<Uint8Array>({
   start(c) { for (const ch of chunks) c.enqueue(new TextEncoder().encode(ch)); c.close(); },
@@ -45,5 +45,19 @@ describe('api', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'A reply is still running.' }), { status: 409 })));
     await expect(api.prompt('s', 'x')).rejects.toMatchObject({ status: 409, message: 'A reply is still running.' });
     vi.unstubAllGlobals();
+  });
+
+  it('says it is reconnecting as soon as the event stream drops, before the next try', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => new Response(stream(['id: 1\ndata: {"seq":1,"type":"reply_end"}\n\n'])));
+    vi.stubGlobal('fetch', fetchMock);
+    const seen: string[] = [];
+    const stop = subscribe('s', () => {}, (s) => seen.push(s));
+    await vi.advanceTimersByTimeAsync(400); // the next try starts after 500 ms
+    expect(seen).toEqual(['connecting', 'open', 'reconnecting']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    stop();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 });
