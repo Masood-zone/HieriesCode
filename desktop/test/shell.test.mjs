@@ -101,8 +101,13 @@ describe('desktop shell', { concurrency: 2 }, () => {
       await until(() => page.evaluate(() => Object.values(localStorage).some((v) => v.includes('half a thought'))), 'the draft to be saved');
       const pid = await app.evaluate(({ app: a }) => a.getAppMetrics().find((m) => m.serviceName === 'HieriesCode engine' || m.name === 'HieriesCode engine')?.pid);
       assert.ok(pid, 'the engine process');
+      // Watched from inside the page: on a fast PC the message is gone before a poll from here sees it.
+      await page.evaluate(() => {
+        new MutationObserver(() => { if (/engine stopped. Restarting it/.test(document.body.innerText)) globalThis.sawRestarting = true; })
+          .observe(document.body, { childList: true, subtree: true });
+      });
       process.kill(pid);
-      await page.getByText(/engine stopped. Restarting it/).waitFor();
+      await until(() => page.evaluate(() => globalThis.sawRestarting), 'the restarting message');
       await page.getByText(/engine stopped. Restarting it/).waitFor({ state: 'detached' });
       await until(async () => { const now = await app.evaluate(({ app: a }) => a.getAppMetrics().find((m) => m.name === 'HieriesCode engine' || m.serviceName === 'HieriesCode engine')?.pid); return now && now !== pid; }, 'a new engine');
       await page.getByText('The first answer').waitFor();

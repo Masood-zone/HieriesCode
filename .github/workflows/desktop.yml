@@ -29,6 +29,9 @@ jobs:
       - run: node --import ./test/setup.js --test test/server.test.js test/store.test.js test/mcp.test.js
       - run: pnpm install --frozen-lockfile
         working-directory: desktop
+      # Electron downloads itself on first use. Do it once here: test files run side by side and would collide.
+      - run: pnpm exec install-electron
+        working-directory: desktop
       - run: pnpm fire
         working-directory: desktop
       - run: pnpm test
