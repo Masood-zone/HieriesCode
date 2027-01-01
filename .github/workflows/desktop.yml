@@ -1,0 +1,48 @@
+name: Desktop
+
+on:
+  pull_request:
+    paths: ['desktop/**', 'web/**', 'src/**', '.github/workflows/desktop.yml']
+  push:
+    branches: [main]
+    paths: ['desktop/**', 'web/**', 'src/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: '**/pnpm-lock.yaml'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm web:build
+      - run: pnpm web:test
+      - run: node --import ./test/setup.js --test test/server.test.js test/store.test.js test/mcp.test.js
+      - run: pnpm install --frozen-lockfile
+        working-directory: desktop
+      - run: pnpm fire
+        working-directory: desktop
+      - run: pnpm test
+        working-directory: desktop
+      - run: pnpm appx
+        working-directory: desktop
+      - name: Test the packaged app, outside the repo
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          Copy-Item release/win-unpacked "$env:RUNNER_TEMP/app" -Recurse
+          $env:HIERIES_TEST_APP = "$env:RUNNER_TEMP/app/HieriesCode.exe"
+          node --test "test/*.test.mjs"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-package-x64
+          path: desktop/release/*.appx

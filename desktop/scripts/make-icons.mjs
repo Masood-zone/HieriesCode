@@ -27,3 +27,31 @@ await Promise.all(Object.keys(INK).flatMap((taskbar) => ['idle', 'working', 'nee
   sharp(Buffer.from(svg(taskbar, DOT[look])), { density: 600 }).resize(Math.round(16 * scale)).png()
     .toFile(path.join(out, `${look}-${taskbar}${scale === 1 ? '' : `@${scale}x`}.png`))))));
 console.log(`Tray icons written to ${path.relative(process.cwd(), out)}`);
+
+// The app icon and the Store package's tiles, from the same artwork. Tiles are see-through: Windows
+// paints them on the navy backgroundColor in electron-builder.yml. The taskbar shows the "unplated"
+// ones without that colour, so those keep the icon's own rounded square.
+const icon = fs.readFileSync(path.join(root, '..', 'assets', 'icon.svg'), 'utf8');
+const small = fs.readFileSync(path.join(root, '..', 'assets', 'icon-small.svg'), 'utf8');
+const mark = icon.replace(/<rect width="128" height="128"[^>]*\/>/, '');
+if (mark === icon) throw new Error('assets/icon.svg changed: its background was not found.');
+const appx = path.join(root, 'build', 'appx');
+fs.mkdirSync(appx, { recursive: true });
+const draw = (svgText, size) => sharp(Buffer.from(svgText), { density: 600 }).resize(size, size).png().toBuffer();
+
+/** The mark in the middle of a w × h tile, taking up `share` of its height. */
+async function tile(name, w, h, share) {
+  for (const scale of [100, 125, 150, 200, 400]) {
+    const [W, H] = [w, h].map((n) => Math.round((n * scale) / 100));
+    await sharp({ create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .composite([{ input: await draw(mark, Math.round(H * share)), gravity: 'centre' }]).png().toFile(path.join(appx, `${name}.scale-${scale}.png`));
+  }
+}
+await Promise.all([
+  tile('SmallTile', 71, 71, 0.9), tile('Square150x150Logo', 150, 150, 0.7), tile('Wide310x150Logo', 310, 150, 0.7),
+  tile('LargeTile', 310, 310, 0.6), tile('Square44x44Logo', 44, 44, 1), tile('StoreLogo', 50, 50, 1),
+  ...[16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256].flatMap((size) => ['', '_altform-unplated', '_altform-lightunplated'].map(async (form) =>
+    fs.writeFileSync(path.join(appx, `Square44x44Logo.targetsize-${size}${form}.png`), await draw(form ? (size <= 32 ? small : icon) : mark, size)))),
+  draw(icon, 1024).then((png) => fs.writeFileSync(path.join(root, 'build', 'icon.png'), png)), // the .exe and the backup installer
+]);
+console.log(`App icon and tiles written to ${path.relative(process.cwd(), path.join(root, 'build'))}`);

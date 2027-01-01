@@ -114,6 +114,13 @@ browser (web/)  ──HTTP + Server-Sent Events──▶  src/server.js  ──�
 
 Build this after the web app works end to end. It wraps the same front end and server.
 
+**Built (January 2027), with these changes to the plan below.** See `desktop/README.md`.
+- Windows first, through the Microsoft Store (x64 and ARM64), with the NSIS installer as a backup. No macOS or Linux yet.
+- Tray mode and Windows notifications are in scope.
+- Keys added in the app are encrypted with the Windows account, not written to `config.json`. Keys from `h-chat login` are still read; a key added in the app does not appear in the CLI.
+- No key is needed to open the app. It offers a local model first, and asks before anything goes to an online provider.
+- The Store updates the app, so self-update is off.
+
 **Layout and tooling**
 - `desktop/`, its own `package.json`: Electron, electron-builder and TypeScript as dev
   dependencies of `desktop/` only. The CLI package's runtime dependencies stay as they are.
@@ -278,15 +285,15 @@ Ship each phase working end to end before starting the next.
 ## Out of scope for now
 
 - Dark mode, accounts, cloud hosting, multi-user, mobile layouts below 1024 px.
-- Showing a saved key in full, or storing keys anywhere other than `~/.hierieschat/config.json`.
+- Showing a saved key in full, or storing keys anywhere other than `~/.hierieschat/config.json` (the desktop app: its encrypted vault).
 - Project templates (the "empty project" state in 20f only offers to start a session), redo after
   an undo, and accepting or staging changes: the agent writes files directly, so the only
   actions on changes are revert (undo) and rewind.
 - Changing permission rules, provider code, CLI commands, flags or settings names.
-- A Rust/Tauri shell, app-store builds (Microsoft Store, Mac App Store), tray or menu-bar modes.
+- A Rust/Tauri shell, Mac App Store builds.
 
 ## Deliver
 
 Small commits, one per phase step, each with tests. At the end: what works per screen, what you
 left out or simplified and why, and how to run each build: the web app (`pnpm --dir web build`,
-then `h-chat web`) and HieriesCode (`pnpm --dir desktop dev`, `pnpm --dir desktop dist`).
+then `h-chat web`) and HieriesCode (`pnpm --dir desktop start`, `pnpm --dir desktop appx`).

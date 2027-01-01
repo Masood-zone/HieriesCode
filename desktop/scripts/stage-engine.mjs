@@ -14,6 +14,19 @@ const arches = process.argv.slice(2).length ? process.argv.slice(2) : ['x64'];
 
 if (!fs.existsSync(path.join(repo, 'web', 'dist', 'index.html'))) throw new Error('web/dist is missing. Run "pnpm web:build" in the repo first.');
 
+/**
+ * Drop what the app never loads from node_modules: type files, source maps, dotfiles and mammoth's
+ * tests. Those tests hold a folder named _rels, a name Store packages reserve, so packing fails with it.
+ */
+function prune(dir) {
+  fs.rmSync(path.join(dir, 'mammoth', 'test'), { recursive: true, force: true });
+  for (const entry of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (entry.name.startsWith('.') || (entry.isFile() && /\.(map|d\.[cm]?ts)$/.test(entry.name))) {
+      fs.rmSync(path.join(entry.parentPath, entry.name), { recursive: true, force: true });
+    }
+  }
+}
+
 for (const arch of arches) {
   if (!['x64', 'arm64'].includes(arch)) throw new Error(`Unknown architecture "${arch}".`);
   const out = path.join(desktop, 'build', 'engine', arch);
@@ -31,6 +44,7 @@ for (const arch of arches) {
   for (const name of ['pnpm-lock.yaml', 'pnpm-workspace.yaml']) fs.rmSync(path.join(out, name), { force: true });
   const native = path.join(out, 'node_modules', '@img', `sharp-win32-${arch}`);
   if (!fs.existsSync(native)) throw new Error(`sharp's ${arch} binary is missing from ${native}.`);
+  prune(path.join(out, 'node_modules'));
   // Fire's tool goes beside the engine. It exists for x64 only; the ARM64 app works without it.
   const fire = path.join(desktop, 'build', 'fire', arch);
   fs.rmSync(fire, { recursive: true, force: true });

@@ -86,7 +86,7 @@ const SMALL_OUTPUT = 16_000;
  */
 export function systemPrompt(cwd, opts = {}) {
   if (typeof opts === 'string') opts = {}; // old call style systemPrompt(cwd, mode)
-  const os = process.platform === 'win32' ? 'Windows (shell: PowerShell)' : process.platform;
+  const os = process.platform === 'win32' ? 'Windows (shell: PowerShell; if it says running scripts is disabled for npm, npx or pnpm, use npm.cmd, npx.cmd or pnpm.cmd)' : process.platform;
   const chunking = !opts.maxTokens || opts.maxTokens < SMALL_OUTPUT;
   const head = `You are HieriesChat, an interactive CLI coding assistant running in the user's terminal.
 

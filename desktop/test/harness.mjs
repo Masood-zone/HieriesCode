@@ -8,7 +8,9 @@ import { createRequire } from 'node:module';
 import { _electron } from 'playwright-core';
 
 const root = path.join(import.meta.dirname, '..');
-const electronPath = createRequire(import.meta.url)('electron');
+/** HIERIES_TEST_APP: test a packaged HieriesCode.exe instead of the source. Unpack it outside the repo. */
+const packed = process.env.HIERIES_TEST_APP;
+const electronPath = packed || createRequire(import.meta.url)('electron');
 
 /** A fake OpenAI-compatible provider. Each request takes the next scripted reply. */
 export async function startModel() {
@@ -59,7 +61,7 @@ export async function launch(f, { state, env = {} } = {}) {
   if (state) fs.writeFileSync(path.join(f.data, 'desktop.json'), JSON.stringify({ online: true, ...state }));
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/(_API_KEY|^ELECTRON_RUN_AS_NODE|^NODE_TEST_CONTEXT)$/.test(k)));
   const app = await _electron.launch({
-    executablePath: electronPath, args: [root, `--user-data-dir=${f.data}`],
+    executablePath: electronPath, args: [...(packed ? [] : [root]), `--user-data-dir=${f.data}`],
     env: { ...clean, HIERIES_CONFIG_DIR: f.home, HIERIES_BUNDLED_MCP: '0', ...env },
   });
   const page = await app.firstWindow();
