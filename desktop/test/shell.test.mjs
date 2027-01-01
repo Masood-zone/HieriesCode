@@ -64,8 +64,12 @@ describe('desktop shell', { concurrency: 2 }, () => {
 
       // Mac and Linux also say where the window went this way; Windows has a balloon for that.
       const titles = process.platform === 'win32' ? ['HieriesCode needs your approval'] : ['HieriesCode is still running', 'HieriesCode needs your approval'];
-      await until(() => app.evaluate((_e, n) => globalThis.notes.length === n, titles.length), 'the approval notification');
-      assert.deepEqual(await app.evaluate(() => globalThis.notes.map((n) => n.title)), titles);
+      const shown = () => app.evaluate(() => globalThis.notes.map((n) => n.title));
+      await until(async () => (await shown()).length >= titles.length, 'the approval notification').catch(async (e) => {
+        const can = await app.evaluate(({ Notification }) => Notification.isSupported());
+        throw new Error(`${e.message}. Shown: ${JSON.stringify(await shown())}. Notifications supported: ${can}`);
+      });
+      assert.deepEqual(await shown(), titles);
       assert.ok(!fs.existsSync(path.join(f.project, 'new.txt')), 'nothing is written before the approval');
       await app.evaluate(() => { globalThis.notes.at(-1).emit('click'); });
       await until(() => visible(app), 'the window to come back');

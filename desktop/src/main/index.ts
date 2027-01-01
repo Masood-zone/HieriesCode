@@ -86,7 +86,7 @@ function watch(e: Engine): void {
     const news = notices(activity, now);
     activity = now;
     tray?.setActivity(now);
-    if (!prefs().notifications || win?.isFocused()) return;
+    if (!prefs().notifications || (win?.isVisible() && win.isFocused())) return; // on Linux a hidden window may still count as focused
     for (const n of news) notify(n, () => command({ type: 'open-session', id: n.id, cwd: n.cwd }));
   });
   e.on('recent', (sessions) => tray?.setRecent(sessions));

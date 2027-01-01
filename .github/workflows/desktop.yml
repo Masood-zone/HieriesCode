@@ -67,6 +67,10 @@ jobs:
       - run: pnpm install --frozen-lockfile && pnpm exec install-electron
       - run: pnpm test
       - run: pnpm run ${{ matrix.script }}
+        env:
+          # The packager signs nothing in pull requests, to protect a stored certificate. There is none: the
+          # signature is ad hoc. With a real certificate, keep its secrets out of this job in pull requests.
+          CSC_FOR_PULL_REQUEST: 'true'
       - name: Install the app from its disk image and check its signature
         run: |
           hdiutil attach release/HieriesCode-*-${{ matrix.arch }}.dmg -nobrowse -mountpoint "$RUNNER_TEMP/dmg"
@@ -94,7 +98,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: pnpm, cache-dependency-path: '**/pnpm-lock.yaml' }
-      - run: sudo apt-get update && sudo apt-get install -y xvfb dbus gnome-keyring desktop-file-utils
+      - run: sudo apt-get update && sudo apt-get install -y xvfb dbus gnome-keyring desktop-file-utils libnotify4
       - run: pnpm install --frozen-lockfile && pnpm web:build
         working-directory: .
       - run: node --import ./test/setup.js --test test/server.test.js test/store.test.js test/mcp.test.js test/agent.test.js
