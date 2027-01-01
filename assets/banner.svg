@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" role="img" aria-label="HieriesCode: an AI coding agent that asks before it acts. For the terminal, the browser and Windows.">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f2d68a"/>
+      <stop offset="1" stop-color="#c9a84c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="110" cy="96" r="520" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e8c468" stop-opacity=".17"/>
+      <stop offset=".45" stop-color="#c9a84c" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#c9a84c" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="card"><rect width="1280" height="420" rx="20"/></clipPath>
+  </defs>
+  <style>
+    .star { transform-box: fill-box; transform-origin: 50% 50%; animation: shine 3.6s ease-in-out infinite; }
+    .caret { animation: blink 1.2s steps(1) infinite; }
+    @keyframes shine { 0%, 100% { transform: none } 50% { transform: scale(1.22) } }
+    @keyframes blink { 50% { opacity: 0 } }
+    @media (prefers-reduced-motion: reduce) { .star, .caret { animation: none } }
+    text { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif; }
+    .code text { font: 17px ui-monospace, "Cascadia Code", Consolas, Menlo, "DejaVu Sans Mono", monospace; fill: #ece9e0; font-variant-ligatures: none; }
+    .code .q { fill: #a6b0ca } .code .g { fill: #e8c468 } .code .a { fill: #9bd188 } .code .d { fill: #f09a9a }
+    .code .on { fill: #14213d; font-weight: 600 }
+  </style>
+  <g clip-path="url(#card)">
+    <rect width="1280" height="420" fill="#14213d"/>
+    <rect width="1280" height="420" fill="url(#glow)"/>
+
+    <!-- HieriesCode -->
+    <g transform="translate(85 206) scale(0.6527)" fill="none" stroke-width="17" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke="#f5f1e6" d="M0 -98V0M66 -98V0M0 -49H66M100 -64V0M134 -32H198A32 32 0 1 0 188.6 -9.4M232 0V-64M232 -32C232 -52 245 -65 264 -64M298 -64V0M332 -32H396A32 32 0 1 0 386.6 -9.4M471 -53C466 -61 459 -64 451 -64C439 -64 432 -57 432 -48.5C432 -38 441 -35 452 -32C464 -29 473 -25 473 -15.5C473 -5 463 0 451.5 0C442 0 434 -4 430 -12"/>
+      <path stroke="url(#gold)" d="M593 -83A48 48 0 1 0 593 -17M627 -32A32 32 0 1 0 691 -32A32 32 0 1 0 627 -32ZM725 -32A32 32 0 1 0 789 -32A32 32 0 1 0 725 -32ZM789 -98V0M823 -32H887A32 32 0 1 0 877.6 -9.4"/>
+      <g fill="#e8c468"><circle cx="100" cy="-92" r="10.5"/><circle cx="298" cy="-92" r="10.5"/></g>
+      <!-- the crown of the logo -->
+      <g transform="translate(33 -117) scale(1.94) translate(-64 -46.4)">
+        <path class="star" fill="#e8c468" d="M64 18Q65.3 24.7 71 26Q65.3 27.3 64 34Q62.7 27.3 57 26Q62.7 24.7 64 18Z"/>
+        <path stroke="#e8c468" stroke-width="6.5" d="M50 33.8A23 8.5 0 0 0 47.5 46.4M78 33.8A23 8.5 0 0 1 80.5 46.4"/>
+      </g>
+    </g>
+
+    <text x="78" y="270" font-size="27" fill="#d3d9e8">An AI coding agent that asks before it acts</text>
+    <g font-size="17" fill="#e8c468" text-anchor="middle">
+      <g fill="none" stroke="#e8c468" stroke-opacity=".45"><rect x="78" y="302" width="102" height="36" rx="18"/><rect x="192" y="302" width="102" height="36" rx="18"/><rect x="306" y="302" width="106" height="36" rx="18"/></g>
+      <text x="129" y="326">Terminal</text><text x="243" y="326">Browser</text><text x="359" y="326">Windows</text>
+    </g>
+
+    <!-- a short session -->
+    <g class="code" transform="translate(724 52)">
+      <rect width="486" height="316" rx="14" fill="#0c1529" stroke="#33415f"/>
+      <rect x="26" y="26" width="3" height="28" rx="1.5" fill="#e8c468"/>
+      <text x="42" y="46">limit login attempts</text>
+      <rect class="caret" x="255" y="30" width="9" height="20" fill="#e8c468"/>
+      <text x="30" y="88"><tspan class="q">Read</tspan> src/server.js</text>
+      <text x="30" y="115"><tspan class="q">Edit</tspan> src/server.js</text>
+      <text x="456" y="115" text-anchor="end"><tspan class="a">+1</tspan> <tspan class="d">-1</tspan></text>
+      <rect x="26" y="130" width="434" height="27" fill="#e07070" fill-opacity=".14"/>
+      <rect x="26" y="157" width="434" height="27" fill="#7cb56a" fill-opacity=".16"/>
+      <text x="36" y="149" class="d">- app.post('/login', async</text>
+      <text x="36" y="176" class="a">+ app.post('/login', loginLimit, async</text>
+      <rect x="26" y="204" width="434" height="88" rx="10" fill="#1b294a" stroke="#e8c468" stroke-opacity=".6"/>
+      <text x="42" y="232"><tspan class="g">Run this?</tspan> git push origin main</text>
+      <rect x="42" y="248" width="60" height="30" rx="7" fill="#e8c468"/><rect x="112" y="248" width="60" height="30" rx="7" fill="none" stroke="#5a6a8f"/>
+      <text x="72" y="269" text-anchor="middle" class="on">Yes</text><text x="142" y="269" text-anchor="middle">No</text>
+    </g>
+  </g>
+</svg>
