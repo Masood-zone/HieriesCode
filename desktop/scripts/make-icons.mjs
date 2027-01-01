@@ -26,6 +26,16 @@ fs.mkdirSync(out, { recursive: true });
 await Promise.all(Object.keys(INK).flatMap((taskbar) => ['idle', 'working', 'needs-you'].flatMap((look) => SCALES.map((scale) =>
   sharp(Buffer.from(svg(taskbar, DOT[look])), { density: 600 }).resize(Math.round(16 * scale)).png()
     .toFile(path.join(out, `${look}-${taskbar}${scale === 1 ? '' : `@${scale}x`}.png`))))));
+// macOS takes black, see-through "template" images and colours them to suit the menu bar. A dot can't have
+// its own colour there, so working is a ring and needs-you a full dot.
+const MAC_DOT = {
+  working: '<circle cx="90" cy="86" r="13" fill="none" stroke="#000" stroke-width="8"/>',
+  'needs-you': '<circle cx="90" cy="86" r="17" fill="#000"/>',
+};
+const macSvg = (look) => svg('light', DOT[look]).replace(/<circle cx="90" cy="86" r="17"[^>]*\/>/, MAC_DOT[look] ?? '')
+  .replaceAll(INK.light, '#000').replaceAll(HALO.light, '#000');
+await Promise.all(['idle', 'working', 'needs-you'].flatMap((look) => [1, 2, 3].map((scale) =>
+  sharp(Buffer.from(macSvg(look)), { density: 600 }).resize(18 * scale).png().toFile(path.join(out, `${look}Template${scale === 1 ? '' : `@${scale}x`}.png`)))));
 console.log(`Tray icons written to ${path.relative(process.cwd(), out)}`);
 
 // The app icon and the Store package's tiles, from the same artwork. Tiles are see-through: Windows

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { LINKS, openLink } from '../links';
+import { words } from '../platform';
 import { Backdrop } from './Motion';
 import { useDialog } from './useDialog';
 
@@ -14,7 +15,7 @@ export function reportUrl({ reason, details, reply, model, version }: { reason: 
     `**What is wrong:** ${reason}`,
     details.trim() || null,
     reply ? `**The reply:**\n\n${(reply.length > MAX_REPLY ? `${reply.slice(0, MAX_REPLY)}…` : reply).replace(/^/gm, '> ')}` : null,
-    `Model: ${model ?? 'unknown'}${version ? ` · HieriesCode for Windows ${version}` : ''}`,
+    `Model: ${model ?? 'unknown'}${version ? ` · HieriesCode for ${words.name} ${version}` : ''}`,
   ].filter(Boolean).join('\n\n');
   return `${LINKS.issues}/new?${new URLSearchParams({ title: `AI reply report: ${reason}`, body }).toString()}`;
 }

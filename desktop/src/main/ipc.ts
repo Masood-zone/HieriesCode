@@ -23,13 +23,15 @@ function existing(file: unknown): string {
   return full;
 }
 
-/** Opens the file in the user's editor; without a known one, shows it in File Explorer. Never runs the file. */
+/** Opens the file in the user's editor; without a known one, shows it in its folder. Never runs the file. */
 async function openInEditor(file: unknown, line: unknown): Promise<void> {
   const full = existing(file);
   const at = Number.isInteger(line) && Number(line) > 0 ? `:${Number(line)}` : '';
   const scheme = EDITORS.find((s) => app.getApplicationNameForProtocol(`${s}://`));
   if (!scheme) { shell.showItemInFolder(full); return; }
-  await shell.openExternal(`${scheme}://file/${full.split(path.sep).map((p, i) => (i ? encodeURIComponent(p) : p)).join('/')}${at}`);
+  // C:\a\b gives file/C:/a/b and /a/b gives file/a/b: two slashes there would name a network host.
+  const parts = full.split(path.sep).map((p, i) => (i ? encodeURIComponent(p) : p));
+  await shell.openExternal(`${scheme}://file/${parts.filter(Boolean).join('/')}${at}`);
 }
 
 export function answerPage(engine: Engine, window: () => BrowserWindow | null): void {

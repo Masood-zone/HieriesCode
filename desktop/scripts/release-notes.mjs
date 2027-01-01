@@ -15,6 +15,10 @@ console.log(`${notes}
 
 ### Install
 
-Download \`HieriesCode-Setup-${version}-x64.exe\` below and run it. It needs 64-bit Windows 10 (version 1809) or newer.
+**Windows:** download \`HieriesCode-Setup-${version}-x64.exe\` and run it. It needs 64-bit Windows 10 (version 1809) or newer. The installer is not code-signed yet, so Windows may warn about an unknown publisher.
 
-The installer is not code-signed yet, so Windows may warn about an unknown publisher. To check that your download is the file built here, compare \`Get-FileHash HieriesCode-Setup-${version}-x64.exe\` with \`SHA256SUMS.txt\`.`);
+**Mac:** download \`HieriesCode-${version}-arm64.dmg\` for Apple Silicon (M1 and later) or \`HieriesCode-${version}-x64.dmg\` for an Intel Mac. Open it and drag HieriesCode to Applications. It needs macOS 13 Ventura or newer. The app is not signed by Apple yet, so macOS blocks it the first time: try to open it once, then go to System Settings > Privacy & Security and choose Open Anyway.
+
+**Debian and Ubuntu:** download \`HieriesCode-${version}-amd64.deb\`, then run \`sudo apt install ./HieriesCode-${version}-amd64.deb\` in the folder you saved it to. It needs a 64-bit Intel or AMD processor.
+
+To check that a download is the file built here, compare its SHA-256 with \`SHA256SUMS.txt\`: \`Get-FileHash <file>\` on Windows, \`shasum -a 256 <file>\` on a Mac, \`sha256sum <file>\` on Linux.`);

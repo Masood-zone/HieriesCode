@@ -7,7 +7,7 @@ import { folders, launch, quit, startModel, toolCall, until } from './harness.mj
 
 const exe = path.join(import.meta.dirname, '..', 'vendor', 'fire', 'fire.exe');
 
-test('the agent can run Fire, without file access; npx servers start switched off', { skip: !fs.existsSync(exe) && 'run "pnpm fire" first' }, async (t) => {
+test('the agent can run Fire, without file access; npx servers start switched off', { skip: process.platform !== 'win32' ? 'Fire is for Windows only' : !fs.existsSync(exe) && 'run "pnpm fire" first' }, async (t) => {
   const model = await startModel();
   t.after(() => model.close());
   const f = folders({ modelUrl: model.url });

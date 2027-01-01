@@ -3,7 +3,7 @@
 // saved in ~/.hierieschat/config.json; the page only ever sees the masked form.
 import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Eye, EyeOff, Keyboard, Loader2, Lock, Monitor, Moon, Pencil, Plus, Sparkles, Sun, Trash2, X } from 'lucide-react';
-import { desktop, type DesktopPrefs } from '../platform';
+import { desktop, words, type DesktopPrefs } from '../platform';
 import { notificationsSupported, notifyEnabled, setNotify } from '../attention';
 import { getTheme, onThemeChange, setTheme, type Theme } from '../theme';
 import { api, ApiError, type ModelGroup, type ProviderInfo, type SkillInfo, type UserSettings } from '../api';
@@ -102,7 +102,7 @@ function ModelsTab({ sessionId, settings, save, onKeysChanged }: { sessionId: st
         <ul className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
           {providers.filter((p) => !p.search).map((p) => <ProviderRow key={p.id} p={p} onChanged={changed} />)}
         </ul>
-        <p className="mt-3 flex gap-2 text-[13px] text-muted"><Lock size={14} className="mt-0.5 shrink-0" /><span>Keys are checked with the provider, then {desktop ? 'encrypted with your Windows account and kept on this computer' : <>saved on this computer in <span className="font-mono">~/.hierieschat/config.json</span></>}. They are never shown again and only ever sent to that provider.</span></p>
+        <p className="mt-3 flex gap-2 text-[13px] text-muted"><Lock size={14} className="mt-0.5 shrink-0" /><span>Keys are checked with the provider, then {desktop ? words.lock + ' and kept on this computer' : <>saved on this computer in <span className="font-mono">~/.hierieschat/config.json</span></>}. They are never shown again and only ever sent to that provider.</span></p>
       </section>
       <section>
         <h2 className="mb-3 font-display text-[18px] font-semibold">Web search</h2>
@@ -202,13 +202,13 @@ function GeneralTab({ onConsent }: { onConsent: () => void }) {
     <section>
       <h2 className="mb-3 font-display text-[18px] font-semibold">General</h2>
       <div className="divide-y divide-border overflow-hidden rounded-card border border-border bg-surface">
-        <Toggle label="Keep running in the tray when I close the window" note="Running replies carry on. To close HieriesCode fully, right-click its tray icon and choose Quit."
+        <Toggle label={`Keep running in the ${words.tray} when I close the window`} note={`Running replies carry on. To close HieriesCode fully, ${words.trayNote}.`}
           on={prefs.closeToTray} onChange={(closeToTray) => change({ closeToTray })} />
         <Toggle label="Notify me when HieriesCode finishes or needs approval" note="Only while you’re in another window. Clicking a notification opens its session."
           on={prefs.notifications} onChange={(notifications) => change({ notifications })} />
       </div>
       <DataSection onConsent={onConsent} />
-      {desktop?.version && <p className="mt-8 text-[13px] text-muted">HieriesCode for Windows {desktop.version}</p>}
+      {desktop?.version && <p className="mt-8 text-[13px] text-muted">HieriesCode for {words.name} {desktop.version}</p>}
     </section>
   );
 }

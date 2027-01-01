@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { _electron } from 'playwright-core';
 
 const root = path.join(import.meta.dirname, '..');
-/** HIERIES_TEST_APP: test a packaged HieriesCode.exe instead of the source. Unpack it outside the repo. */
+/** HIERIES_TEST_APP: test a packaged app instead of the source: the path of its program, outside the repo. */
 const packed = process.env.HIERIES_TEST_APP;
 const electronPath = packed || createRequire(import.meta.url)('electron');
 
@@ -42,7 +42,7 @@ export const toolCall = (id, name, args) => ({ tool_calls: [{ index: 0, id, func
 
 /** Separate folders for one test: the app's own data, the agent's, and a project. */
 export function folders({ modelUrl, settings = {} } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hc-desktop-'));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hc-desktop-'))); // a Mac's temp folder is a link
   const f = { dir, data: path.join(dir, 'data'), home: path.join(dir, 'home'), project: path.join(dir, 'project') };
   for (const d of [f.data, f.home, f.project]) fs.mkdirSync(d);
   fs.writeFileSync(path.join(f.project, 'notes.txt'), 'one\ntwo\n');

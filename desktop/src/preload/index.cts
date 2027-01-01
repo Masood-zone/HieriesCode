@@ -9,6 +9,8 @@ const connection = ipcRenderer.sendSync('hieries:connection') as Connection | nu
 contextBridge.exposeInMainWorld('hieries', {
   kind: 'desktop',
   version: connection?.version ?? null,
+  /** 'win32', 'darwin' or 'linux'. */
+  platform: process.platform,
   token: connection?.token ?? null,
   /** The project folder that was open last, if it still exists. */
   folder: connection?.folder ?? null,

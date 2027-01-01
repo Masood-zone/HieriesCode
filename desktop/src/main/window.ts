@@ -40,7 +40,8 @@ function lockDown(contents: WebContents, engine: Engine): void {
 
 /** Title bar height; the page's own bar (web/src/components/TitleBar.tsx) is as tall. */
 const TITLE_BAR = 40;
-/** --color-bg, --color-sidebar and --color-text from web/src/index.css, for the part Windows paints. */
+const MAC = process.platform === 'darwin';
+/** --color-bg, --color-sidebar and --color-text from web/src/index.css, for the part the system paints. */
 const COLOURS = {
   light: { page: '#fbf9f4', bar: '#f5f1e6', symbols: '#14213d' },
   dark: { page: '#15171e', bar: '#1a1d26', symbols: '#ece9e0' },
@@ -51,11 +52,11 @@ function colours() {
   return COLOURS[isDark ? 'dark' : 'light'];
 }
 
-/** Give the window buttons the page's theme. */
+/** Give the window buttons the page's theme. A Mac draws its own. */
 export function paintTitleBar(win: BrowserWindow): void {
   const c = colours();
   win.setBackgroundColor(c.page);
-  win.setTitleBarOverlay({ color: c.bar, symbolColor: c.symbols, height: TITLE_BAR });
+  if (!MAC) win.setTitleBarOverlay({ color: c.bar, symbolColor: c.symbols, height: TITLE_BAR });
 }
 
 export function createWindow(engine: Engine): BrowserWindow {
@@ -64,7 +65,8 @@ export function createWindow(engine: Engine): BrowserWindow {
     ...savedBounds(),
     minWidth: MIN.width, minHeight: MIN.height,
     show: false, title: 'HieriesCode', autoHideMenuBar: true,
-    backgroundColor: c.page, titleBarStyle: 'hidden', titleBarOverlay: { color: c.bar, symbolColor: c.symbols, height: TITLE_BAR },
+    backgroundColor: c.page, titleBarStyle: 'hidden',
+    ...(MAC ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: c.bar, symbolColor: c.symbols, height: TITLE_BAR } }),
     webPreferences: { preload: paths.preload, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: true },
   });
   if (readState().bounds?.maximized) win.maximize();

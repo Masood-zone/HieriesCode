@@ -13,6 +13,8 @@ export type DesktopCommand =
 export interface DesktopApi {
   kind: 'desktop';
   version: string | null;
+  /** 'win32', 'darwin' or 'linux'. */
+  platform: string;
   token: string | null;
   /** The project folder that was open last, if it still exists. */
   folder: string | null;
@@ -30,6 +32,17 @@ declare global { interface Window { hieries?: DesktopApi } }
 
 /** The desktop shell, or null in a browser. */
 export const desktop: DesktopApi | null = typeof window !== 'undefined' && window.hieries?.kind === 'desktop' ? window.hieries : null;
+
+type System = 'win32' | 'darwin' | 'linux';
+/** What the app calls things on each system. */
+const WORDS: Record<System, { name: string; lock: string; tray: string; trayNote: string }> = {
+  win32: { name: 'Windows', lock: 'encrypted with your Windows account', tray: 'tray', trayNote: 'right-click its tray icon and choose Quit' },
+  darwin: { name: 'Mac', lock: 'encrypted with your Mac’s Keychain', tray: 'menu bar', trayNote: 'click its menu bar icon and choose Quit' },
+  linux: { name: 'Linux', lock: 'encrypted with your system keyring', tray: 'tray', trayNote: 'choose Quit in its tray menu' },
+};
+/** The computer the desktop app runs on. */
+export const system: System = desktop && desktop.platform in WORDS ? desktop.platform as System : 'win32';
+export const words = WORDS[system];
 
 export const platform = {
   kind: (desktop ? 'desktop' : 'web') as 'web' | 'desktop',

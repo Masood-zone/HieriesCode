@@ -1,5 +1,5 @@
-# Push a tag such as desktop-v1.0.0 to build that version and prepare its GitHub release. The release
-# stays a draft until someone looks at it and presses Publish.
+# Push a tag such as desktop-v1.1.0 to build that version for every system and prepare its GitHub release.
+# The release stays a draft until someone looks at it and presses Publish.
 name: Desktop release
 
 on:
@@ -7,52 +7,42 @@ on:
     tags: ['desktop-v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: desktop
+  notes:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: '**/pnpm-lock.yaml'
+        with: { node-version: 24 }
       - name: Release notes (stops here if the tag, version and changelog disagree)
-        shell: bash
-        run: node scripts/release-notes.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
-      - run: pnpm install --frozen-lockfile
-        working-directory: .
-      - run: pnpm web:build
-        working-directory: .
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec install-electron
-      - run: pnpm fire
-      - run: pnpm test
-      - run: pnpm appx
-      - run: pnpm installer
-      - name: Test the packaged app, outside the repo
-        shell: pwsh
-        run: |
-          Copy-Item release/win-unpacked "$env:RUNNER_TEMP/app" -Recurse
-          $env:HIERIES_TEST_APP = "$env:RUNNER_TEMP/app/HieriesCode.exe"
-          node --test "test/*.test.mjs"
+        run: node desktop/scripts/release-notes.mjs "$GITHUB_REF_NAME" > notes.md
       - uses: actions/upload-artifact@v4
-        with:
-          name: store-package-x64
-          path: desktop/release/*.appx
+        with: { name: notes, path: notes.md }
+
+  build:
+    needs: notes
+    uses: ./.github/workflows/desktop.yml
+
+  # Only when every system passed, so a release never misses one.
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: notes }
+      - uses: actions/download-artifact@v4
+        with: { pattern: download-*, path: files, merge-multiple: true }
       - name: Draft the release
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          (cd release && sha256sum HieriesCode-Setup-*.exe > SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title "HieriesCode for Windows ${GITHUB_REF_NAME#desktop-v}" --notes-file "$RUNNER_TEMP/notes.md" \
-            release/HieriesCode-Setup-*.exe release/SHA256SUMS.txt
+          v="${GITHUB_REF_NAME#desktop-v}"
+          cd files
+          # The website looks for exactly these names.
+          sha256sum "HieriesCode-Setup-$v-x64.exe" "HieriesCode-$v-arm64.dmg" "HieriesCode-$v-x64.dmg" "HieriesCode-$v-amd64.deb" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "HieriesCode $v" --notes-file ../notes.md ./*

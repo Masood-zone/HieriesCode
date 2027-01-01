@@ -1,10 +1,12 @@
-// HieriesCode for Windows: one window over the same engine and front end as `h-chat web`, and a tray
+// The HieriesCode desktop app: one window over the same engine and front end as `h-chat web`, and a tray
 // icon that keeps running replies alive while the window is closed.
-import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, dialog, nativeTheme, powerMonitor, shell } from 'electron';
 import { CHANNEL, type Activity, type Command } from '../shared/types.js';
 import { Engine } from './engine.js';
 import { answerPage } from './ipc.js';
+import { setMacMenu } from './menu.js';
 import { notices, show as notify } from './notify.js';
+import { adoptShellPath } from './shellpath.js';
 import { lastFolder, prefs, readState, saveState } from './store.js';
 import { AppTray } from './tray.js';
 import { watchReleases, type Release } from './update.js';
@@ -27,8 +29,15 @@ function showWindow(): void {
   win.focus();
 }
 
+/** A full-screen Mac window has to leave its own space first, or it leaves a black screen behind. */
+function hideWindow(): void {
+  if (process.platform !== 'darwin' || !win?.isFullScreen()) { win?.hide(); return; }
+  win.once('leave-full-screen', () => win?.hide());
+  win.setFullScreen(false);
+}
+
 function toggleWindow(): void {
-  if (win?.isVisible() && !win.isMinimized()) win.hide(); else showWindow();
+  if (win?.isVisible() && !win.isMinimized()) hideWindow(); else showWindow();
 }
 
 function command(c: Command): void {
@@ -64,7 +73,7 @@ function openWindow(e: Engine): void {
     if (quitting === 'yes') return;
     event.preventDefault();
     if (!tray || !prefs().closeToTray) { void quit(); return; }
-    win?.hide();
+    hideWindow();
     if (!readState().trayExplained) { tray.explain(); saveState({ trayExplained: true }); }
   });
   // Windows is shutting down or signing out (or the Store is updating the app): never hold that up.
@@ -77,7 +86,7 @@ function watch(e: Engine): void {
     const news = notices(activity, now);
     activity = now;
     tray?.setActivity(now);
-    if (!prefs().notifications || win?.isFocused()) return;
+    if (!prefs().notifications || (win?.isVisible() && win.isFocused())) return; // on Linux a hidden window may still count as focused
     for (const n of news) notify(n, () => command({ type: 'open-session', id: n.id, cwd: n.cwd }));
   });
   e.on('recent', (sessions) => tray?.setRecent(sessions));
@@ -95,8 +104,11 @@ function watch(e: Engine): void {
 async function main(): Promise<void> {
   if (!app.requestSingleInstanceLock()) { app.exit(0); return; }
   app.on('second-instance', showWindow);
-  await app.whenReady();
-  if (!process.windowsStore) app.setAppUserModelId(APP_ID); // so Windows shows notifications under our name
+  app.on('activate', showWindow); // the Dock icon on a Mac
+  await Promise.all([app.whenReady(), adoptShellPath()]);
+  if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { quitting = 'yes'; }); // what query-session-end is on Windows
+  if (process.platform === 'darwin') setMacMenu(() => command({ type: 'settings' }));
+  if (process.platform === 'win32' && !process.windowsStore) app.setAppUserModelId(APP_ID); // so Windows shows notifications under our name
   nativeTheme.themeSource = readState().theme ?? 'system';
 
   engine = new Engine(lastFolder() ?? app.getPath('home'));

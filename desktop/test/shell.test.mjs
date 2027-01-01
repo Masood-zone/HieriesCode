@@ -35,8 +35,13 @@ describe('desktop shell', { concurrency: 2 }, () => {
       await until(() => app.evaluate(() => globalThis.opened.length >= 2), 'links to go to the browser');
       assert.equal(page.url(), before);
       assert.deepEqual((await app.evaluate(() => globalThis.opened)).sort(), ['https://example.com/', 'https://example.org/']);
-      await assert.rejects(page.evaluate(() => window.hieries.openInEditor('\\\\server\\share\\x.txt')), /Network paths/);
+      await assert.rejects(page.evaluate(() => window.hieries.openInEditor('\\\\server\\share\\x.txt')), process.platform === 'win32' ? /Network paths/ : /full path/);
       await assert.rejects(page.evaluate(() => window.hieries.revealInFolder('notes.txt')), /full path/);
+
+      // A link to an editor: one slash before the path, or the editor takes its first folder for a server.
+      await app.evaluate(({ app: a }) => { globalThis.opened = []; a.getApplicationNameForProtocol = () => 'Editor'; });
+      await page.evaluate((file) => window.hieries.openInEditor(file, 2), path.join(f.project, 'notes.txt'));
+      assert.match((await app.evaluate(() => globalThis.opened))[0], /^vscode:\/\/file\/[^/].*\/project\/notes\.txt:2$/);
     } finally { await quit(app); }
   });
 
@@ -57,10 +62,16 @@ describe('desktop shell', { concurrency: 2 }, () => {
       assert.equal(readState(f).trayExplained, true);
       release(); model.hold = null;
 
-      await until(() => app.evaluate(() => globalThis.notes.length === 1), 'the approval notification');
-      assert.equal(await app.evaluate(() => globalThis.notes[0].title), 'HieriesCode needs your approval');
+      // Mac and Linux also say where the window went this way; Windows has a balloon for that.
+      const titles = process.platform === 'win32' ? ['HieriesCode needs your approval'] : ['HieriesCode is still running', 'HieriesCode needs your approval'];
+      const shown = () => app.evaluate(() => globalThis.notes.map((n) => n.title));
+      await until(async () => (await shown()).length >= titles.length, 'the approval notification').catch(async (e) => {
+        const can = await app.evaluate(({ Notification }) => Notification.isSupported());
+        throw new Error(`${e.message}. Shown: ${JSON.stringify(await shown())}. Notifications supported: ${can}`);
+      });
+      assert.deepEqual(await shown(), titles);
       assert.ok(!fs.existsSync(path.join(f.project, 'new.txt')), 'nothing is written before the approval');
-      await app.evaluate(() => { globalThis.notes[0].emit('click'); });
+      await app.evaluate(() => { globalThis.notes.at(-1).emit('click'); });
       await until(() => visible(app), 'the window to come back');
       await page.getByRole('button', { name: /^Allow once/ }).click();
       await page.getByText('All done here').waitFor();
@@ -82,7 +93,7 @@ describe('desktop shell', { concurrency: 2 }, () => {
     await page.getByRole('button', { name: 'Settings' }).first().click();
     await page.getByRole('button', { name: 'General' }).click();
     const gone = new Promise((r) => proc.once('exit', r));
-    await page.getByRole('switch', { name: /Keep running in the tray/ }).click();
+    await page.getByRole('switch', { name: /Keep running in the (tray|menu bar)/ }).click();
     await until(() => readState(f).prefs?.closeToTray === false, 'the setting to be saved');
     await app.evaluate(({ BrowserWindow }) => { setImmediate(() => BrowserWindow.getAllWindows()[0].close()); });
     await gone;
