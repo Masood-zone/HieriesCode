@@ -3,6 +3,14 @@
 Newest first. The release workflow copies a version's section into its GitHub release, and the website's
 changelog page reads it from there. Keep to `### Added` / `### Updated` and one line per `- ` item.
 
+## 1.1.1
+
+A fix for the Windows installer.
+
+### Updated
+
+- Choose any disk or folder when installing on Windows. The installer makes its own HieriesCode folder there, so you no longer create one first.
+
 ## 1.1.0
 
 HieriesCode now runs on Mac and Linux as well as Windows.
